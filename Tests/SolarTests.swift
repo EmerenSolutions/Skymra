@@ -41,12 +41,12 @@ struct SolarTests {
             precondition(abs(deep.nextChange.timeIntervalSince(nextRise) + third) < 0.01)
             precondition(here(nextRise.addingTimeInterval(-third + 60)).kelvin! > 1900)
             // Use the scheduler's actual fractional deadlines for exact boundary checks.
-            let nightStart = here(set.addingTimeInterval(1800)).nextEvent
+            let nightStart = here(set.addingTimeInterval(1800)).nextEvent!
             precondition(abs(nightStart.timeIntervalSince(set) - third) < 0.01)
             let boundaries: [(Date, SolarPhase, SolarPhase)] = [
                 (set.addingTimeInterval(-1800), .daylight, .evening),
                 (nightStart, .evening, .night),
-                (deep.nextEvent, .night, .dawn),
+                (deep.nextEvent!, .night, .dawn),
                 (nextRise.addingTimeInterval(1800), .dawn, .daylight)
             ]
             for (boundary, before, after) in boundaries {
@@ -77,6 +77,11 @@ struct SolarTests {
         let polarNight = state(winter, 78.22, 15.65)
         precondition(polarDay.kelvin == nil && polarNight.kelvin == 1900)
         precondition(polarDay.phase == .daylight && polarNight.phase == .night)
+        precondition(polarDay.nextEvent == nil && polarDay.nextLabel == "Polar day")
+        precondition(polarNight.nextEvent == nil && polarNight.nextLabel == "Polar night")
+        precondition(state(winter, -90, 0).nextLabel == "Polar day")
+        precondition(state(summer, -90, 0).nextLabel == "Polar night")
+        precondition(state(summer, .nan, 0).nextLabel == "Location unavailable")
         precondition(Solar.state(at: winter, latitude: 78.22, longitude: 15.65,
                                  evening: 6500, night: 6500).phase == .night)
         precondition(polarDay.sunset == nil && polarNight.sunrise == nil)
@@ -105,7 +110,13 @@ struct SolarTests {
         for i in 0..<count {
             let t = summer.addingTimeInterval(Double(i) * 8640)
             let position = state(t, [59.33, 66.6, 69.65, -77.8, 89.99][i % 5], 18.07)
-            precondition(position.nextChange > t && position.nextEvent >= position.nextChange)
+            precondition(position.nextChange > t)
+            if let event = position.nextEvent {
+                precondition(event >= position.nextChange)
+            } else {
+                precondition(position.nextLabel == (position.phase == .daylight ? "Polar day" : "Polar night"))
+                precondition(position.nextChange == t.addingTimeInterval(6 * 3600))
+            }
             precondition((1900...6500).contains(position.kelvin ?? 6500))
         }
         let elapsed = ProcessInfo.processInfo.systemUptime - start

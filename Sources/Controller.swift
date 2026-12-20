@@ -144,12 +144,13 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     }
 
     private func summary(_ state: SolarState) -> String {
+        guard let event = state.nextEvent else { return state.nextLabel }
         let zone = TimeZone.current
-        if let eventText, eventText.date == state.nextEvent, eventText.label == state.nextLabel,
+        if let eventText, eventText.date == event, eventText.label == state.nextLabel,
            eventText.zone == zone { return eventText.text }
-        let time = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: state.nextEvent)
+        let time = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: event)
         let text = state.nextLabel + String(format: " at %02d:%02d", time.hour ?? 0, time.minute ?? 0)
-        eventText = (state.nextEvent, state.nextLabel, zone, text)
+        eventText = (event, state.nextLabel, zone, text)
         return text
     }
 
@@ -166,6 +167,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         var place = travel.place
         var label = ""
         var target: Double?
+        var displayStep: Date?
         var next=now.addingTimeInterval(900)
         if let lat=travel.latitude, let lon=travel.longitude {
             let state=Solar.state(at:now,latitude:lat,longitude:lon,evening:model.evening,night:model.night)
@@ -175,7 +177,8 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             if model.enabled {
                 label=summary(state)
                 target=state.kelvin
-                next=min(next,state.nextChange)
+                if let event = state.nextEvent { next = min(next, event) }
+                displayStep=state.nextChange
             }
         } else {
             publish(\.sunrise, nil)
@@ -192,13 +195,18 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         publish(\.place, place)
         publish(\.next, label)
         send(target)
-        publish(\.kelvin, issue.isEmpty ? target.map {warning.isEmpty ? $0 : max(2700,$0)} : nil)
         feedback()
         if !suspended && model.enabled {
-            let t=Timer(timeInterval:max(0.25,next.timeIntervalSinceNow),repeats:false){[weak self] _ in
+            // While blocked, keep solar events and the 15-minute safety check.
+            // Display notifications and Retry resume a fade immediately.
+            if usable, issue.isEmpty, let displayStep { next = min(next, displayStep) }
+            let delay = max(0.25, next.timeIntervalSinceNow)
+            let t=Timer(timeInterval:delay,repeats:false){[weak self] _ in
                 Task { @MainActor in self?.update() }
             }
-            t.tolerance=min(1,t.timeInterval/10)
+            // A one-shot timer reports a zero repeat interval. Allow leeway
+            // only on long waits, preserving the five-second fade cadence.
+            if delay > 5 { t.tolerance = min(1, delay / 10) }
             timer=t;RunLoop.main.add(t,forMode:.common)
         }
     }
@@ -241,7 +249,12 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             image?.isTemplate = true
             item.button?.image = image
         }
-        let tip = "Skymra · " + (!model.enabled ? "Off" : model.kelvin.map{"\(Int($0.rounded())) K"} ?? "Neutral")
+        // Round independently from the precise target so the panel updates
+        // at 10 K resolution and the menu bar tooltip retains 1 K resolution.
+        let reading = issue.isEmpty && model.enabled
+            ? lastSent.map { warning.isEmpty ? $0 : max(2700, $0) } : nil
+        publish(\.kelvin, reading.map { Int(($0 / 10).rounded()) * 10 })
+        let tip = "Skymra · " + (!model.enabled ? "Off" : reading.map{"\(Int($0.rounded())) K"} ?? "Neutral")
         if item.button?.toolTip != tip { item.button?.toolTip = tip }
     }
 
@@ -269,7 +282,9 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             DispatchQueue.global(qos:.utility).async { [weak self] in
                 var partial=""
                 while true {
-                    let bytes=reader.availableData
+                    // This worker runs for the life of the helper. Drain Foundation's
+                    // temporary pipe buffers after each read, including during long fades.
+                    let bytes = autoreleasepool { reader.availableData }
                     if bytes.isEmpty {break}
                     partial += String(decoding:bytes,as:UTF8.self)
                     while let i=partial.firstIndex(of:"\n") {
@@ -302,23 +317,23 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             issue=String(line.dropFirst(6))
             warning = ""
             lastSent = nil
-            publish(\.kelvin, nil)
             // Even if a prior off was queued, request restoration once after
             // the failure. A failed off must not trigger an endless exchange.
             if !stoppedAfterError {
                 stoppedAfterError = true
                 write("off", target: nil)
             }
+            // Cancel an outstanding fade timer as soon as the error arrives.
+            update()
+            return
         } else if !issue.isEmpty {
             return
         } else if line.hasPrefix("WARN ") {
-            guard let lastSent else { return }
+            guard lastSent != nil else { return }
             warning=String(line.dropFirst(5))
-            publish(\.kelvin, max(2700, lastSent))
         } else if line=="OK" {
-            guard !warning.isEmpty || model.kelvin != lastSent else { return }
+            guard !warning.isEmpty else { return }
             warning=""
-            publish(\.kelvin, lastSent)
         } else { return }
         feedback()
     }

@@ -1,13 +1,61 @@
 import SwiftUI
 
-/// Each state has a pre-rendered Retina image. AppKit caches named bundle
-/// resources. No timer, animation or network access is needed for the scene.
+@MainActor
 struct ArchipelagoScene: View, Equatable {
     let phase: SolarPhase
     let enabled: Bool
 
+    // Keep only the current Retina image. Temperature changes and reopening
+    // the popover reuse it without decoding the archive or redrawing the SVG.
+    private static var cached: (scene: ArchipelagoScene, image: NSImage)?
+
+    var image: NSImage? {
+        if let cached = Self.cached, cached.scene == self { return cached.image }
+        let name = phase.rawValue + (enabled ? "" : "-Off")
+        guard let image = autoreleasepool(invoking: { Self.render(name) }) else { return nil }
+        Self.cached = (self, image)
+        return image
+    }
+
+    private static func render(_ name: String) -> NSImage? {
+        let width = 672, height = 350
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        guard let url = Bundle.main.url(forResource: "Scenes", withExtension: "lzma"),
+              let archive = NSData(contentsOf: url),
+              let data = try? archive.decompressed(using: .lzma),
+              let scenes = try? PropertyListDecoder().decode([String: Data].self, from: data as Data),
+              let svg = scenes[name], let drawing = NSImage(data: svg),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+
+        // Draw directly at 2x. An intermediate NSImage representation can
+        // change antialiasing and the rounding of the color gradients.
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        drawing.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+
+        // Recreate the original black or white paper grain with integer
+        // source-over blending. The same seed keeps the texture still.
+        var seed = 937
+        for offset in stride(from: 0, to: width * height * 4, by: 4) {
+            seed = (seed * 16807) % 2147483647
+            let alpha = (seed >> 8) % 9
+            let ink = seed & 1 == 0 ? alpha : 0
+            for channel in 0..<3 {
+                let value = Int(pixels[offset + channel])
+                pixels[offset + channel] = UInt8((value * (255 - alpha) + 127) / 255 + ink)
+            }
+        }
+        guard let image = context.makeImage() else { return nil }
+        return NSImage(cgImage: image, size: rect.size)
+    }
+
     var body: some View {
-        if let image = NSImage(named: "Archipelago-" + phase.rawValue + (enabled ? "" : "-Off")) {
+        if let image {
             Image(nsImage: image)
                 .resizable()
                 .accessibilityHidden(true)

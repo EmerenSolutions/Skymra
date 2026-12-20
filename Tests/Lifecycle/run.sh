@@ -13,6 +13,14 @@ trap 'rm -r "$work"' EXIT
         s/next\.timeIntervalSinceNow/next.timeIntervalSince(TestClock.now)/g' Sources/Controller.swift
     echo
     sed -n '/^final class PanelModel:/,/^}/p' Sources/Popover.swift
+    # Inspect the scheduled timer and the mock status item without changing
+    # access control in the shipping app.
+    cat <<'SWIFT'
+extension SkymraController {
+    var pendingTimer: Timer? { timer?.isValid == true ? timer : nil }
+    var tooltip: String? { item.button?.toolTip }
+}
+SWIFT
 } > "$work/Controller.swift"
 
 grep -q 'let now *= *TestClock.now' "$work/Controller.swift"

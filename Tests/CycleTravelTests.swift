@@ -134,7 +134,7 @@ struct CycleTravelTests {
             let t = day.start.addingTimeInterval(Double(i * 5))
             let s = city.state(t)
             let k = s.kelvin ?? 6500
-            check((1900...6500).contains(k) && s.nextChange > t && s.nextEvent >= s.nextChange)
+            check((1900...6500).contains(k) && s.nextChange > t && s.nextEvent! >= s.nextChange)
             if let (a, b, from, to) = segments.first(where: { $0.0 <= t && t < $0.1 }) {
                 let x = t.timeIntervalSince(a) / b.timeIntervalSince(a)
                 let weight = 3*x*x - 2*x*x*x

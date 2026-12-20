@@ -9,6 +9,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 SOURCES = HERE.parents[1] / "Sources"
 OS_BUILD = "26C62"
+# Mirror a continuing fade, revalidate, move above the limit, then return to it.
+LIMITED_STEPS = [str(k) for k in range(2099, 2089, -1)] + ["sync 1900", "2700.125", "2700.375", "2500"]
 
 
 def replace_once(source, before, after):
@@ -106,6 +108,9 @@ def feedback(args, root, env, command):
             for _ in range(3):  # READY, OK, then asynchronous WARN or ERROR
                 receive()
             if lines[-1].startswith(b"WARN "):
+                for step in LIMITED_STEPS:
+                    worker.stdin.write((step+"\n").encode())
+                    receive()
                 worker.stdin.write(b"off\n")
                 receive()
                 if (root / "state" / "Display.json").exists():
@@ -154,8 +159,13 @@ def run(exe, fault, command, phase, message):
         if result and phase == "ignored" and lines == ["READY", "OK"]:
             return "GAP", f"worker reported OK at {command} K after a silent no-op"
     if phase == "fallback":
-        result &= (lines[:2] == ["READY", "OK"] and lines[3:] == ["OK", "FALLBACK true"]
-                   and lines[2].startswith("WARN ") and message in lines[2])
+        # A forced 2100 K correction precedes the protective switch. Clamped
+        # commands still return a warning, with no repeated 2700 K writes.
+        targets = [2100, 2100, 2700, 2700.125, 2700.375, 2700]
+        result &= (lines[:2] == ["READY", "OK"] and lines[-2] == "OK"
+                   and len(lines[2:-2]) == 1 + len(LIMITED_STEPS)
+                   and all(line.startswith("WARN ") and message in line for line in lines[2:-2])
+                   and lines[-1].startswith("FALLBACK true ") and json.loads(lines[-1].split(" ", 2)[2]) == targets)
     elif phase == "success":
         result &= lines == ["READY", "OK"]
     elif phase == "queued":
@@ -218,6 +228,10 @@ def diagnostics(exe):
     okay = (child.returncode == 0 and child.stdout.startswith("READY\nOK\n") and
             not journal.exists() and not (directory / "VerifiedOSBuild").exists())
     yield "update-recovery-only", okay, child.stdout + child.stderr
+
+    # Check repeated Lab shifts, drift and forced correction at a fixed white point.
+    child = subprocess.run([exe, "bounded-lab"], cwd=root, env=env, text=True, capture_output=True, timeout=10)
+    yield "bounded-lab", child.returncode == 0 and child.stdout.strip() == "LAB OK", child.stdout + child.stderr
 
 
 def updates(exe):

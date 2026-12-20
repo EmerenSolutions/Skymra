@@ -14,6 +14,6 @@ xcrun swiftc -swift-version 5 -O Sources/{Brightness,Engine,UpdateHealth}.swift 
 ./Tests/cycle-travel.sh
 ./Tests/Lifecycle/run.sh
 python3 Tests/Compatibility/run.py
-bash Tools/render-scenes.sh "$work" "$work"
-xcrun swiftc -swift-version 5 -parse-as-library Sources/{Solar,ArchipelagoScene,Popover,StatusIcon}.swift Tests/PopoverTests.swift -o "$work/popover"
+xcrun swift Tools/Landscapes.swift "$work/Scenes.lzma"
+xcrun swiftc -swift-version 5 -Osize -whole-module-optimization -parse-as-library Sources/{Solar,ArchipelagoScene,Popover,StatusIcon}.swift Tests/PopoverTests.swift -o "$work/popover"
 "$work/popover"

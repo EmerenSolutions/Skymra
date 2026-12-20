@@ -2,11 +2,13 @@
 
 ## Solar timing
 
-The scheduler uses [USNO solar coordinates](https://aa.usno.navy.mil/faq/sun_approx) and the standard -0.8333 degree sunrise horizon. It computes crossings in UTC. The clock labels use the Mac's time zone. Short days and nights compress the fades. Continuous polar day stays neutral and polar night uses the night target when no nearby sunrise or sunset is available.
+The scheduler uses [USNO solar coordinates](https://aa.usno.navy.mil/faq/sun_approx) and the standard -0.8333 degree sunrise horizon. It computes crossings in UTC. The clock labels use the Mac's time zone. Short days and nights compress the fades. When there is no upcoming solar event in the schedule, the menu shows **Polar day** at neutral or **Polar night** at the night target. Regular checks continue and the time returns when an event is available.
 
 During fades Skymra samples a smooth curve in reciprocal kelvin about every five seconds. CoreBrightness interpolates ordinary steps over 4.8 seconds. The app uses slower checks during steady periods, with a separate white point check about every two seconds during deep warmth. No screen overlays, frame rendering or gamma table modifications are required.
 
-The Archipelago landscape follows four phases of the same solar schedule. Dawn starts with the morning fade, daylight begins at neutral, evening starts with the sunset fade and night begins at the night target. Each phase has its own sky, reflections and window lights. The sun and moon are illustrative. The build renders the [shoreline](../Tools/Archipelago.svg), [palettes and paper texture](../Tools/Landscapes.swift) into static Retina images, including muted Off states. The popover uses the current phase without a separate timer.
+The display helper receives fractional targets. The panel rounds to 10 K and the menu bar tooltip rounds to 1 K. If the built-in display is unavailable, mirrored or blocked by a controller error, Skymra skips the five-second checks. It still updates at solar events and checks every 15 minutes. A display change or Retry triggers an immediate check. macOS can delay long waits by up to one second to combine timer wakeups.
+
+The Archipelago landscape follows four phases of the same solar schedule. Dawn starts with the morning fade, daylight begins at neutral, evening starts with the sunset fade and night begins at the night target. Each phase has its own sky, reflections and window lights. The sun and moon are illustrative. The build packs the [shoreline](../Tools/Archipelago.svg) and [color palettes](../Tools/Landscapes.swift) into a single compressed collection of eight SVGs, including muted Off states. The [popover](../Sources/ArchipelagoScene.swift) renders the current scene at Retina resolution, applies the same paper grain for every phase and caches one image. It needs no separate timer.
 
 ## Display and recovery
 

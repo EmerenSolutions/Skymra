@@ -4,6 +4,21 @@ import SwiftUI
 // Render offscreen without the app delegate, user defaults, location or display helper.
 @main
 struct PopoverTests {
+    // Optional pixel comparison against the original Retina PNGs. Draw both
+    // through SwiftUI so color conversion and downsampling are covered too.
+    @MainActor static func pixels(_ image: NSImage, scale: CGFloat) -> Data {
+        let renderer = ImageRenderer(content: Image(nsImage: image).resizable().frame(width: 336, height: 175))
+        renderer.scale = scale
+        let raster = renderer.cgImage!
+        let width = raster.width, height = raster.height
+        precondition(width == Int(336 * scale) && height == Int(175 * scale))
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(raster, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return Data(bytes: context.data!, count: width * height * 4)
+    }
+
     @MainActor static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         for enabled in [true, false] {
@@ -23,11 +38,18 @@ struct PopoverTests {
             for enabled in [true, false] {
                 model.enabled = enabled
                 let name = "Archipelago-" + phase.rawValue + (enabled ? "" : "-Off")
-                let file = Bundle.main.url(forResource: name, withExtension: "png")!
-                let data = try Data(contentsOf: file)
-                let rep = NSBitmapImageRep(data: data)!
-                precondition(rep.pixelsWide == 672 && rep.pixelsHigh == 350)
-                precondition(distinct.insert(data).inserted, "Duplicate artwork for " + name)
+                let scene = ArchipelagoScene(phase: phase, enabled: enabled)
+                guard let image = scene.image else { fatalError("Missing artwork for " + name) }
+                precondition(scene.image === image, "Cache miss for " + name)
+                precondition(image.size == NSSize(width: 672, height: 350))
+                let retina = pixels(image, scale: 2)
+                precondition(distinct.insert(retina).inserted, "Duplicate artwork for " + name)
+                if let path = ProcessInfo.processInfo.environment["SKYMRA_REFERENCE_ART"] {
+                    let url = URL(fileURLWithPath: path).appendingPathComponent(name + ".png")
+                    guard let reference = NSImage(contentsOf: url) else { fatalError("Missing " + url.path) }
+                    precondition(retina == pixels(reference, scale: 2), "Retina pixels changed for " + name)
+                    precondition(pixels(image, scale: 1) == pixels(reference, scale: 1), "1x pixels changed for " + name)
+                }
                 let view = NSHostingView(rootView: SkymraPopover(model: model))
                 let size = view.fittingSize
                 precondition(size.width == 336 && (260...330).contains(size.height))

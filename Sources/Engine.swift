@@ -144,7 +144,7 @@ final class Engine {
         guard cb.nightOn == true else {throw DisplayIssue("Night Shift unavailable in the current display preset.")}
     }
 
-    private func extended(_ k: Double, _ seconds: Float, _ saved: Baseline) throws {
+    private func extended(_ k: Double, _ seconds: Float, _ saved: Baseline, force: Bool) throws {
         if !deep {
             var map = saved.mapping
             mode = 2; map[mode] = 0
@@ -169,6 +169,10 @@ final class Engine {
             try cb.put(Brightness.mapping,mapping as NSDictionary)
             try cb.setMode(next,seconds)
             mode = next; lastStrength = strength
+        } else if !force, let expectedLab, cb.get("LabShift") as? [String:Float] == expectedLab {
+            // The safety bound can hold strength steady as CCT changes.
+            // Skip the write only if macOS still has the expected shift.
+            return
         }
         let a = (saved.lab["a"] ?? -4.5)*(1-strength)+10.2*strength
         let b = (saved.lab["b"] ?? 2.1)*(1-strength)+9*strength
@@ -188,7 +192,7 @@ final class Engine {
     private func intact(leavingDeep: Bool = false) -> Bool {
         guard let last, cb.controlled, cb.toneOn == deep,
               cb.get(Brightness.range) as? [Float] == Self.span,
-              targetMatches(Float(limited ? max(2700,last) : last)) else {return false}
+              targetMatches(Float(last)) else {return false}
         if deep {
             guard cb.get("ColorAdaptationMode") as? Int == mode,
                   let mapping = cb.get(Brightness.mapping) as? [Int:Float],
@@ -216,20 +220,23 @@ final class Engine {
         guard let saved=original, cb.controlled else {
             throw DisplayIssue("Another app or macOS changed Night Shift. Check Displays and retry.")
         }
-        if !force, let previous=last, abs(previous-kelvin)<0.05 {return}
-        let seconds: Float = force ? 0.65 : (abs((last ?? 6500)-kelvin)>60 ? 2 : 4.8)
+        // Track the effective target. A continuing fade below the protective
+        // floor still gets WARN replies without restarting the same transition.
+        let target = limited ? max(2700, kelvin) : kelvin
+        if !force, let previous=last, abs(previous-target)<0.05 {return}
+        let seconds: Float = force ? 0.65 : (abs((last ?? 6500)-target)>60 ? 2 : 4.8)
         let wasDeep = deep
-        if kelvin < 2600 && !limited {
-            try extended(kelvin,seconds,saved)
+        if target < 2600 {
+            try extended(target,seconds,saved,force: force)
         } else if deep {
             try cb.enabled(cb.tone,false)
             try cb.put("LabShift",saved.lab as NSDictionary)
             try saved.restoreMapping(cb)
             deep = false; trim = 0; lastStrength = -1; expectedLab = nil
         }
-        let request = Float(limited ? max(2700,kelvin) : kelvin)
+        let request = Float(target)
         try cb.setCCT(request,over:seconds)
-        last = kelvin; settledAt = uptime + Double(seconds)
+        last = target; settledAt = uptime + Double(seconds)
         // A successful setter only acknowledges the request. Check the stored
         // targets rather than the in-progress white point. Allow propagation
         // through CoreBrightness before declaring a failed write.

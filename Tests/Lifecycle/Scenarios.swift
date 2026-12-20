@@ -188,6 +188,7 @@ struct Scenarios {
         expect(travel.refreshes >= changes + 3, "refresh location on calendar, time zone and clock changes")
         let start = model.kelvin ?? 0
         expect(start > 3400 && start < 6500, "clock change in the middle of a solar ramp")
+        expect(app.pendingTimer?.tolerance == 0, "no timer tolerance during an active ramp")
         let rampCount = Fixture.commands.count
         let rampLookups = SMAppService.mainApp.statusReads
         updates = 0
@@ -199,14 +200,79 @@ struct Scenarios {
         expect(Fixture.commands.count == rampCount + 1 && warm < start && warm > 3400, "five-second timer advances sunset fade")
         print("One changing target with acknowledgement, \(updates) panel publications, \(SMAppService.mainApp.statusReads - rampLookups) login status queries")
         expect(updates == 1 && SMAppService.mainApp.statusReads == rampLookups, "fade publishes only the new temperature")
+        // These two steps share a 10 K readout but differ at 1 K and at
+        // the fractional precision used by the display controller.
+        expect(warm == 5320 && app.tooltip == "Skymra · 5325 K", "round panel and tooltip independently")
+        updates = 0
+        TestClock.now.addTimeInterval(5)
+        travel.onChange()
+        wait()
+        expect(Fixture.commands.suffix(2) == ["5324.938", "5317.724"], "send both fractional steps")
+        expect(model.kelvin == warm && updates == 0 && app.tooltip == "Skymra · 5318 K",
+               "unchanged readout skips panel publication, including after OK")
+
+        func slowTimer() -> Bool {
+            guard let timer = app.pendingTimer else { return false }
+            return (895...901).contains(timer.fireDate.timeIntervalSinceNow) && timer.tolerance == 1
+        }
+        NSScreen.mirrored = true
+        system(NSApplication.didChangeScreenParametersNotification)
+        expect(slowTimer() && Fixture.commands.last == "off", "mirroring pauses ramp polling")
+        NSScreen.mirrored = false
+        NSScreen.builtIn = false
+        system(NSApplication.didChangeScreenParametersNotification)
+        expect(slowTimer(), "external-only display pauses ramp polling")
+        let rampTime = TestClock.now
+        let boundary = Solar.state(at: rampTime, latitude: 0, longitude: 180, evening: 3400, night: 1900).nextEvent!
+        TestClock.now = boundary.addingTimeInterval(-60)
+        travel.onChange()
+        expect((55...61).contains(app.pendingTimer?.fireDate.timeIntervalSinceNow ?? 0),
+               "blocked display still schedules the next solar event")
+        TestClock.now = rampTime
+        NSScreen.builtIn = true
+        system(NSApplication.didChangeScreenParametersNotification)
+        expect(Fixture.commands.last == "sync 5317.724" && app.pendingTimer?.tolerance == 0,
+               "returning display immediately resumes the current fade")
+        Fixture.reply("ERROR Test ramp fault")
+        system(NSApplication.didChangeScreenParametersNotification)
+        until { Fixture.commands.last == "off" }
+        expect(slowTimer() && model.kelvin == nil && model.actionTitle == "Retry",
+               "controller error cancels the outstanding ramp timer")
+        model.action()
+        until { Fixture.commands.last == "5317.724" }
+        expect(Fixture.commands.suffix(2) == ["retry", "5317.724"] && app.pendingTimer?.tolerance == 0,
+               "Retry resumes the current ramp immediately")
         model.enabled = false
         wait()
+        expect(app.pendingTimer == nil && app.tooltip == "Skymra · Off", "off stops all timer updates")
         expect(!travel.running && !prefs.bool(forKey: "enabled") && Fixture.commands.last == "off", "off persists and restores")
         workspace(NSWorkspace.didWakeNotification)
         expect(Fixture.commands.last == "off" && !travel.running, "wake cannot override off")
         model.enabled = true
         wait()
         expect(travel.running && model.kelvin == warm, "re-enable computes current ramp")
+
+        // The safety timer still runs in continuous daylight or darkness.
+        // Its internal deadline must never become a moving label in the menu.
+        travel.latitude = 69.6
+        travel.longitude = 18.9
+        for (day, label, phase) in [("2026-06-21", "Polar day", SolarPhase.daylight),
+                                    ("2026-12-21", "Polar night", SolarPhase.night)] {
+            TestClock.now = ISO8601DateFormatter().date(from: day + "T00:00:00Z")!
+            travel.onChange()
+            wait()
+            expect(model.next == label && model.phase == phase && slowTimer(), "stable " + label)
+            updates = 0
+            for _ in 1..<96 {
+                TestClock.now.addTimeInterval(900)
+                travel.onChange()
+            }
+            expect(updates == 0 && model.next == label && slowTimer(), "no repeated publications for " + label)
+        }
+        TestClock.now = rampTime
+        travel.fix(180)
+        wait()
+        expect(model.next.contains(" at ") && model.kelvin == warm, "travel restores the timed event")
 
         travel.needsPermission = true
         travel.message = "Allow test location."

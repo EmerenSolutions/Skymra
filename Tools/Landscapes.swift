@@ -1,9 +1,9 @@
-import AppKit
+import Foundation
 
 // The shoreline is drawn once. The position of the light, sky, sea and
 // windows change independently in each printing of the same view.
 let drawing = try String(contentsOfFile: "Tools/Archipelago.svg", encoding: .utf8)
-let out = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let out = URL(fileURLWithPath: CommandLine.arguments[1])
 
 struct Light {
     let name: String
@@ -32,24 +32,6 @@ let phases = [
           cabin: "6f3840 442934 a39798 191e34 ffc473 191e34")
 ]
 
-// Fine, irregular paper tooth, baked into the artwork at 2x. Keep the same
-// pattern between phases, including Off, so that the surface stays still.
-func paper() -> String {
-    let width = 672, height = 350
-    let sheet = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
-                                 bitsPerSample: 8, samplesPerPixel: 2, hasAlpha: true, isPlanar: false,
-                                 colorSpaceName: .calibratedWhite, bitmapFormat: .alphaNonpremultiplied,
-                                 bytesPerRow: width * 2, bitsPerPixel: 16)!
-    var seed = 937
-    let pixels = sheet.bitmapData!
-    for i in 0..<(width * height) {
-        seed = (seed * 16807) % 2147483647
-        pixels[i*2] = seed & 1 == 0 ? 255 : 0
-        pixels[i*2 + 1] = UInt8((seed >> 8) % 9)
-    }
-    return sheet.representation(using: .png, properties: [:])!.base64EncodedString()
-}
-
 func ink(_ hex: Substring, muted: Bool) -> String {
     if !muted { return "#" + hex }
     let value = Int(hex, radix: 16)!
@@ -64,7 +46,7 @@ let keys = """
     granite shade foliage ink needles
     red wall trim glass kitchen lamp
     """.split(whereSeparator: { $0.isWhitespace })
-let texture = paper()
+var scenes: [String: Data] = [:]
 for phase in phases {
     let palette = [phase.sky, phase.water, phase.shore, phase.cabin].joined(separator: " ").split(separator: " ")
     precondition(palette.count == keys.count)
@@ -78,8 +60,10 @@ for phase in phases {
         }
         svg = svg.replacingOccurrences(of: "var(--light)", with: ink("fff1d2", muted: muted))
         precondition(!svg.contains("var("))
-        svg = svg.replacingOccurrences(of: "__PAPER_DATA__", with: texture)
-        let file = phase.name + (muted ? "-Off.svg" : ".svg")
-        try svg.write(to: out.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        scenes[phase.name + (muted ? "-Off" : "")] = Data(svg.utf8)
     }
 }
+
+// Compress the drawings together so the shared shoreline is stored only once.
+let archive = try PropertyListEncoder().encode(scenes) as NSData
+try archive.compressed(using: .lzma).write(to: out, options: .atomic)

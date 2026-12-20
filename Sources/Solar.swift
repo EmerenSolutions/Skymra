@@ -8,7 +8,7 @@ struct SolarState {
     let kelvin: Double?  // nil restores the native display
     let phase: SolarPhase
     let nextChange: Date
-    let nextEvent: Date
+    let nextEvent: Date?  // nil when the label describes a continuous state
     let nextLabel: String
     let sunrise: Date?
     let sunset: Date?
@@ -29,12 +29,13 @@ enum Solar {
                         evening: evening, night: night)
         let now = date.timeIntervalSince1970
         let position = plan.position(at: now)
-        let next = position.next ?? Anchor(now + 6 * 3600, position.value, "Solar check", position.phase)
-        let event = Date(timeIntervalSince1970: next.time)
+        // Keep internal rechecks separate from actual events shown in the menu.
+        let event = position.next.map { Date(timeIntervalSince1970: $0.time) }
+        let deadline = event ?? date.addingTimeInterval(6 * 3600)
         return SolarState(kelvin: position.value >= neutral ? nil : position.value,
                           phase: position.phase,
-                          nextChange: position.moving ? min(event, date.addingTimeInterval(5)) : event,
-                          nextEvent: event, nextLabel: next.label,
+                          nextChange: position.moving ? min(deadline, date.addingTimeInterval(5)) : deadline,
+                          nextEvent: event, nextLabel: position.next?.label ?? plan.fallbackLabel,
                           sunrise: plan.sunrise, sunset: plan.sunset)
     }
 
@@ -71,6 +72,7 @@ enum Solar {
         var sunset: Date?
         private let fallback: Double
         private let fallbackPhase: SolarPhase
+        let fallbackLabel: String
         private var anchors: [Anchor] = []
 
         init(center: Date, latitude: Double, longitude: Double, evening: Int, night: Int) {
@@ -80,12 +82,14 @@ enum Solar {
             guard latitude.isFinite, longitude.isFinite, abs(latitude) <= 90, abs(longitude) <= 180 else {
                 fallback = neutral
                 fallbackPhase = .daylight
+                fallbackLabel = "Location unavailable"
                 return
             }
             let observer = Observer(lat: latitude, lon: longitude)
             let daylight = observer.daylight(now)
             fallback = daylight ? neutral : n
             fallbackPhase = daylight ? .daylight : .night
+            fallbackLabel = daylight ? "Polar day" : "Polar night"
             // Actual solar midnights also work when the Mac's time zone is still set to the last city.
             let noon = observer.apparentDay(now).rounded()
             var a = observer.transit(noon - 2.5)

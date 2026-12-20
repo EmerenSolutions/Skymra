@@ -63,6 +63,7 @@ enum Fixture {
         case "bad-range": values[Brightness.range] = [Float(2700), 6500]
         case "bad-mapping": values[Brightness.mapping] = [1: Float(0), 2: 0.4]
         case "bad-white": values["ColorRamp"] = ["ColorRampWhitePointTarget": [0.9, 0.9]]
+        case "bounded-lab": values["ColorRamp"] = ["ColorRampWhitePointTarget": [0.537, 0.429]]
         default: break
         }
         return values
@@ -72,6 +73,8 @@ enum Fixture {
     static var writes = 0
     static var injected = false
     static var fallback = false
+    static var activeTargets: [Float] = []
+    static var labWrites = 0
     static var restoreReads = 0
     static var journalExists: Bool { FileManager.default.fileExists(atPath: Engine.journal.path) }
     static var nightOn: Bool {
@@ -139,11 +142,14 @@ enum Fixture {
             return false
         }
         values[key] = value
+        if nightOn, key == "LabShift" { labWrites += 1 }
         // Distinguish a live 2700 K fallback from the original 2700 K target
         // written later during recovery, after Night Shift has been disabled.
-        if fault == "excess-white", injected, nightOn, key == Brightness.target,
+        if nightOn, key == Brightness.target,
            let target = value as? [String:Any],
-           target["BlueLightReductionCCTTargetValue"] as? Float == 2700 {
+           let k = target["BlueLightReductionCCTTargetValue"] as? Float {
+            activeTargets.append(k)
+            guard fault == "excess-white", injected, k == 2700 else { return true }
             fallback = values["ColorAdaptationEnabled"] as? Bool == false
                 && values["ColorAdaptationMode"] as? Int == original["ColorAdaptationMode"] as? Int
                 && values[Brightness.mapping] as? [Int:Float] == original[Brightness.mapping] as? [Int:Float]
@@ -177,9 +183,41 @@ final class MockTone: NSObject {
 
 @main
 struct Compatibility {
+    // At the safety bound, only the CCT target needs to change. Simulate
+    // drift and explicit correction independently of the feedback timer.
+    static func labSteps() throws {
+        let engine = try Engine()
+        defer { try? engine.restore() }
+        let steps = (2090...2100).reversed().map { Double($0) }
+        for step in steps { try engine.apply(step) }
+        guard Fixture.labWrites == 1, Fixture.activeTargets == steps.map(Float.init) else {
+            throw DisplayIssue("Expected 1 Lab shift and 11 CCT targets, got \(Fixture.labWrites) and \(Fixture.activeTargets)")
+        }
+        let expected = Fixture.values["LabShift"] as! [String:Float]
+        Fixture.values["LabShift"] = Fixture.original["LabShift"]
+        try engine.apply(2089.875)
+        guard Fixture.labWrites == 2, Fixture.values["LabShift"] as? [String:Float] == expected,
+              Fixture.activeTargets.last == 2089.875 else { throw DisplayIssue("Lab repair failed") }
+        try engine.apply(2089.875, force: true)
+        guard Fixture.labWrites == 3 else { throw DisplayIssue("Skipped forced Lab correction") }
+        Fixture.values["LabShift"] = Fixture.original["LabShift"]
+        try engine.apply(2089.875, revalidate: true)
+        guard Fixture.values["LabShift"] as? [String:Float] == expected else { throw DisplayIssue("Lab sync failed") }
+        try engine.apply(2500)
+        guard Fixture.values["LabShift"] as? [String:Float] != expected else { throw DisplayIssue("Skipped changed strength") }
+        try engine.restore()
+        guard !Fixture.journalExists, NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original)
+        else { throw DisplayIssue("Lab restoration failed") }
+    }
+
     static func main() {
         // This fixture cannot compile against the unmodified production sources.
         precondition(Engine.home == Brightness.offlineDirectory)
+        if Fixture.fault == "bounded-lab" {
+            do { try labSteps(); print("LAB OK") }
+            catch { print(error); exit(1) }
+            return
+        }
         if CommandLine.arguments.contains("--check") {
             let result = Engine.checkCompatibility(builtIn: Fixture.fault != "mirrored")
             print("CHECK", Fixture.writes, result.message)
@@ -187,7 +225,7 @@ struct Compatibility {
         }
         let result = Engine.run(recoveryOnly: false)
         let restored = NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original)
-        if Fixture.fault == "excess-white" { print("FALLBACK", Fixture.fallback) }
+        if Fixture.fault == "excess-white" { print("FALLBACK", Fixture.fallback, Fixture.activeTargets) }
         print("TEST", Fixture.writes, Fixture.injected, Fixture.journalExists, restored)
         exit(result)
     }

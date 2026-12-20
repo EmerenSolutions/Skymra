@@ -9,7 +9,7 @@ final class PanelModel: ObservableObject {
     @Published var evening = 3400
     @Published var night = 1900
     @Published var place = "Locating…"
-    @Published var kelvin: Double?
+    @Published var kelvin: Int?
     @Published var phase: SolarPhase = .daylight
     @Published var next = ""
     @Published var sunrise: Date?
@@ -31,8 +31,8 @@ struct SkymraPopover: View {
 
     private var reading: some View {
         Group {
-            if model.enabled, let k = model.kelvin, k.isFinite {
-                let digits = String(Int((k / 10).rounded()) * 10)
+            if model.enabled, let k = model.kelvin {
+                let digits = String(k)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(digits)
                         .monospacedDigit()

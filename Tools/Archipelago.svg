@@ -114,5 +114,4 @@
   <path fill="var(--granite)" d="M24 142l10 1.3 11 2.9-8-.6zm24 4 7 1.1 1.5 1.4 12.6 1 9 2.9-13.6-2zm41 10.5 10 1 9 3.6-9-1.9z"/>
   <path fill="var(--ink)" d="M336 154l-19 1-16 5-6-.4-8 2.4-11 .4-7 3.3-16 .9-10 4-16 1.4-7 3h116Z"/>
   <path fill="var(--shade)" d="M336 154l-19 1-16 5-6-.4-8 2.4-11 .4-7 3.3-16 .9-10 4 15-2.4 18-1.1 3-2.5 19-1.2 21-5.1 17-1Z"/>
-  <image width="336" height="175" preserveAspectRatio="none" xlink:href="data:image/png;base64,__PAPER_DATA__"/>
 </svg>
