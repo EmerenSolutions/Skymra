@@ -17,10 +17,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Compile the opt-in performance sampler without running it
+        run: xcrun clang -O2 -Wall -Wextra -Werror Tests/performance.c -o "$RUNNER_TEMP/measure"
       - name: Check formatting and lint
         run: |
           ./Tools/quality.sh setup
           ./Tools/quality.sh
+      - name: Test release packaging without credentials
+        run: python3 Tests/ReleaseTests.py
       - name: Run offline tests
         run: ./test.sh
       - name: Verify the local app bundle

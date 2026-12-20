@@ -19,7 +19,9 @@ Describe what you expected, what you saw and how to reproduce it. If the screen 
 Copy the relevant message from the menu or the read-only check below.
 
 ```sh
-"$HOME/Applications/Skymra.app/Contents/MacOS/Skymra" --check
+/Applications/Skymra.app/Contents/MacOS/Skymra --check
 ```
+
+For a source installation, replace `/Applications` with `~/Applications`.
 
 Please omit your location, account details, serial numbers and personal file paths. Crop out the city label in screenshots. Leave out preference files and recovery data.
