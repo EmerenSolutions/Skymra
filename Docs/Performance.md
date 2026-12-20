@@ -14,13 +14,22 @@ On 2026-12-20 an M5 Pro MacBook Pro running macOS 27.3 (26C62) used its built-in
 | Daylight after launch | Source build 25 | 0.0005% | 17.06 MiB | 4 | 0 |
 | Daylight after the fade | Source build 25 | 0.0000% | 18.92 MiB | 0 | 0 |
 
-Build 22 came from the release archive before distribution signing, so both versions could use the same local signing identity and existing location permission. Build 25 contained 1,160,290 bytes of regular files. The two fade series ran at different points in the same morning. Compare the daylight launches with each other. The last row shows what happened when the app stayed open through daylight. Zero means no measured counter change during those windows. They describe one Mac and do not predict battery life.
+Build 22 came from the release archive before distribution signing, so both versions could use the same local signing identity and existing location permission. Build 25 contained 1,160,290 bytes of regular files. These measurements describe one Mac and do not predict battery life.
 
-During the fade the difference was about 23 milliseconds of CPU time per 90 seconds. Build 25 checks ownership before an adjustment, reads back the result and confirms each request. In three additional fade samples, the median CPU split for build 25 was 0.0133% for the menu and 0.0312% for the engine. These short measurements cannot isolate the cost of each change. Keeping the checks helps prevent Skymra from overwriting manual display changes. The daylight difference after launch was under a millisecond of CPU time per run. Longer solar and location checks fall outside these short windows.
+The fade series ran at different points in the same morning. Build 25 used about 23 milliseconds more CPU time per 90 seconds. In three additional samples the median CPU split was 0.0133% for the menu and 0.0312% for the engine. Build 25 checks ownership before an adjustment, reads back the result and confirms each request. These checks help protect manual display changes. The samples cannot isolate the cost of each change.
+
+After launch in daylight, the CPU difference was under a millisecond per run. The last row shows what happened when the app stayed open through the fade. Zero means no measured counter change during those windows. Longer solar and location checks fall outside these short samples.
 
 ## Live recovery checks
 
-On the same Mac, build 25 restored the recorded settings after an explicit Off command at 3400 K, closure of the command pipe at 2500 K and running `--recover-if-owned` after interrupting the test helper following a 3400 K wake command. During a separate live morning fade the app automatically returned the display to the same baseline at daylight, with no pending recovery. An independent readback compared Night Shift, the target and range, transition settings, True Tone, mapping and Lab values. They also checked for leftover recovery files.
+Build 25 restored the recorded settings in four cases on the same Mac.
+
+- Off at 3400 K.
+- Closure of the helper's command pipe at 2500 K.
+- Interruption of the helper after a 3400 K wake command, followed by `--recover-if-owned`.
+- Automatic restoration at daylight after the live morning fade.
+
+An independent readback compared Night Shift, the target and range, transition settings, True Tone, mapping and Lab values. No recovery journal or conflict marker remained.
 
 The wake command exercised the helper directly. Physical sleep and wake, the 07:00 system cutoff and the location prompt on a fresh account remain unverified for this build. No physical color measurements were taken.
 
