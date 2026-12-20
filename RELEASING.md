@@ -6,7 +6,7 @@ Use a clean checkout of the reviewed commit on an Apple silicon Mac with full Xc
 
 - Commit the intended `CFBundleShortVersionString` in `Info.plist`. Fetch tags and check GitHub Releases, including drafts. Stop if that version already exists. Create the tag only after verification.
 - Check GitHub Actions for the exact commit. For feature and major releases, record an independent AI review and resolution of findings. Review patches according to risk. See [AGENTS.md](AGENTS.md).
-- Set up linting once with `./Tools/quality.sh setup`. Run `python3 Tests/ReleaseTests.py` for offline packaging checks. The tests use doubles for Apple services.
+- Set up linting once with `./Tools/quality.sh setup`. Run `python3 Tests/ReleaseTests.py` for offline packaging checks with simulated Apple services. Run `./Tools/test-packaging.sh` to build two disposable copies in parallel, verify the extracted app and confirm that a signed copy missing its location entitlement fails validation.
 - Use an existing Apple Development signing identity and an Xcode account with access to the same team's Developer ID Application certificate. The team ID is the ten-character Apple developer team identifier. Use the highest prior build number across release and local builds, including other build machines.
 
 ## 2. Prepare locally
