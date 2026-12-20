@@ -22,7 +22,8 @@ if CommandLine.arguments.contains("--check") {
     exit(result.code)
 }
 if CommandLine.arguments.contains("--engine") { exit(Engine.run(recoveryOnly: false)) }
-if CommandLine.arguments.contains("--restore") { exit(Engine.run(recoveryOnly: true)) }
+if CommandLine.arguments.contains("--recover-if-owned") { exit(Engine.run(recoveryOnly: true)) }
+if CommandLine.arguments.contains("--restore") { exit(Engine.run(recoveryOnly: true, explicitRestore: true)) }
 if CommandLine.arguments.contains("--status") {
     let d = UserDefaults.standard
     print(UpdateHealth().status)

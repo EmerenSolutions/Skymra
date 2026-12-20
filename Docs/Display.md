@@ -18,6 +18,17 @@ While active it controls Night Shift and temporarily overrides True Tone. Below 
 
 A separate process saves the original settings in `~/Library/Application Support/Skymra/Display.json` before making changes. It restores them when switched off, during daylight, on sleep notification, on quit or when the main process exits unexpectedly. After an interrupted restore, the next launch retries. Leave the file in place while recovery is pending.
 
+### Recovery in source builds
+
+These safeguards apply to builds from `main` after this change. The [0.4.2 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) uses the earlier recovery behavior.
+
+The menu shows **Restoring…** until the helper confirms the current request. A timeout or failure shows **Check display** with **Retry**. Skymra compares the display with its saved settings and the values it requested before writing again.
+
+- If the original settings are already in place, Skymra clears the journal without writing to the display.
+- A recognizable interrupted adjustment can be restored automatically. If only partial evidence remains, quit Skymra and use `--restore` to confirm recovery.
+- If new settings have replaced the old ones, `--restore` keeps the new settings and archives the journal as `Display-<id>.superseded`.
+- Conflicting settings block recovery, including `--restore`. Skymra retains the journal and can leave an empty `Display.conflict` marker so a relaunch respects the change. Check Night Shift, its schedule and True Tone in Displays. Quit other display controllers and run `--check` before retrying.
+
 ## After a macOS update
 
 On the first run and whenever the macOS build changes, Skymra checks one normal warmth and restore cycle. It reads back the recovery file before changing the display, inspects the active settings after applying warmth, then checks the original settings a second time after restoration. It waits for the normal schedule or switch to do this. There is no test flash, added timer or success notification.
