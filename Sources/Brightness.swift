@@ -113,8 +113,8 @@ final class Brightness {
     }
 }
 
-// One journal per user, written atomically before any changes. Integer keys in
-// ColorAdaptationModeMapping need their own Codable representation.
+/// Display settings saved atomically before Skymra takes control. This is also
+/// the on-disk recovery format, so changes must preserve existing journals.
 struct Baseline: Codable, Equatable {
     let range: [Float]
     let mode: Int
@@ -126,8 +126,8 @@ struct Baseline: Codable, Equatable {
     let commit: Bool
     let fade: Float
 
-    // Use the same validation for data from the OS and data decoded from
-    // disk. Decoding a dictionary alone doesn't make it safe to write back.
+    /// Checks that settings are safe to write back, whether read from macOS
+    /// or decoded from a recovery journal.
     func validate() throws {
         guard range.count == 3, range.allSatisfy({ (1000...25000).contains($0) }),
             range[0] < range[1], range[1] < range[2]
@@ -147,8 +147,8 @@ struct Baseline: Codable, Equatable {
         }
     }
 
-    // Reading the schema must work while our own override is active. The
-    // idle-only policy is checked separately, just before acquiring control.
+    /// Reads and validates the display schema even during an active override.
+    /// Use `capture` to require an idle display before starting a session.
     static func read(_ cb: Brightness) throws -> (settings: Baseline, night: Brightness.NightStatus, factor: Float) {
         guard let night = cb.nightStatus else { throw DisplayIssue("Cannot read Night Shift status.") }
         guard let range = cb.get(Brightness.range) as? [Float],
@@ -176,6 +176,8 @@ struct Baseline: Codable, Equatable {
         return (snapshot, night, factor)
     }
 
+    /// Requires Night Shift to be off with zero strength. During restore verification,
+    /// a new user schedule or a change in availability may remain in effect.
     static func capture(_ cb: Brightness, verifying: Bool = false) throws -> Baseline {
         let state = try read(cb)
         guard verifying || state.night.available else {

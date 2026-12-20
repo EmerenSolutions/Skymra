@@ -5,6 +5,8 @@ import Foundation
 let drawing = try String(contentsOfFile: "Tools/Archipelago.svg", encoding: .utf8)
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
 
+/// A palette for one solar phase. Its name must match the SVG layer and
+/// SolarPhase raw value so the app can find both normal and muted artwork.
 struct Light {
     let name: String
     let sky: String  // zenith, middle, horizon, cloud, distant island, headland

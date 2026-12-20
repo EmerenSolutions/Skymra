@@ -79,6 +79,8 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
         manager.requestWhenInUseAuthorization()
     }
 
+    /// Checks permission before reusing a cached location. Losing authorization
+    /// clears the stored fix, while a temporary lookup failure allows offline use.
     func refresh() {
         guard running else { return }
         switch manager.authorizationStatus {
@@ -237,6 +239,8 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
         onChange()
     }
 
+    /// Sends rounded coordinates to the system geocoder for a display label.
+    /// Discard a late reply if the user has since moved to a different grid cell.
     private func resolveName(lat: Double, lon: Double) {
         nameRequest?.cancel()
         nameRequest = Task { [weak self] in

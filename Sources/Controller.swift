@@ -7,6 +7,8 @@ import Foundation
     import CoreLocation
 #endif
 
+/// Coordinates the menu, location updates and solar schedule on the main actor.
+/// The helper process owns display changes and recovery.
 @MainActor
 final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     #if LIFECYCLE_TEST
@@ -183,6 +185,8 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         if model[keyPath: key] != value { model[keyPath: key] = value }
     }
 
+    /// Recomputes the target and replaces the one-shot timer. When the display
+    /// is unavailable, keep tracking solar events without scheduling each fade step.
     private func update() {
         timer?.invalidate()
         guard !shutdown else { return }
@@ -339,6 +343,8 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         } catch { issue = "Unable to start the display controller." }
     }
 
+    /// Processes one helper reply. An error blocks further warmth requests until
+    /// the user retries or re-enables Skymra, even if a queued command succeeds.
     private func handle(_ line: String) {
         if line.hasPrefix("ERROR ") {
             issue = String(line.dropFirst(6))

@@ -45,7 +45,9 @@ enum Solar {
             sunrise: plan.sunrise, sunset: plan.sunset)
     }
 
-    /// The local calendar affects the plot boundaries only. A DST day can be 23 or 25 hours.
+    /// Returns 145 evenly spaced samples including both local midnights.
+    /// Reciprocal temperature maps neutral to zero and maximum warmth to one.
+    /// The interval follows the local calendar, including 23- and 25-hour days.
     static func curve(
         on date: Date, latitude: Double, longitude: Double,
         evening: Int, night: Int
@@ -138,6 +140,8 @@ enum Solar {
             }
         }
 
+        /// Interpolates reciprocal temperature between solar events. Equal targets
+        /// still advance the phase without requiring intermediate fade updates.
         func position(at time: Double) -> (value: Double, moving: Bool, next: Anchor?, phase: SolarPhase) {
             guard let i = anchors.firstIndex(where: { $0.time > time }) else {
                 return (anchors.last?.value ?? fallback, false, nil, anchors.last?.phase ?? fallbackPhase)

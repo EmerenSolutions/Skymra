@@ -1,8 +1,8 @@
 import Foundation
 import Darwin
 
-// Verify one ordinary display cycle per macOS build. Only the helper holding
-// Control.lock advances the check. Diagnostics just read the last success.
+/// Tracks one verified warmth and restore cycle per macOS build. Only the
+/// helper holding the display lock advances the check. Diagnostics read its last success.
 struct UpdateHealth {
     static let currentBuild: String? = DisplayPlatform.build
     private static let marker = Engine.home.appendingPathComponent("VerifiedOSBuild")

@@ -3,6 +3,8 @@ import Foundation
 
 typealias DisplayPlatform = Fixture
 
+/// Replaces the live display adapter for one simulated fault per process.
+/// All display clients are local doubles and recovery files stay beside the test executable.
 enum Fixture {
     static let home = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
         .appendingPathComponent("state", isDirectory: true)

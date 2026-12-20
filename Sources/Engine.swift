@@ -16,6 +16,8 @@ enum Warmth {
         return knots.last!.1
     }
     static func u(_ x: Double, _ y: Double) -> Double { 4 * x / (3 - 2 * x + 12 * y) }
+    /// Returns the reference white point’s u coordinate for a target in kelvin.
+    /// The feedback loop compares it with the display’s reported chromaticity.
     static func reference(_ k: Double) -> Double {
         // Kang et al. (2002), Planckian locus segment for 1900...2600 K.
         let z = 1000 / min(2600, max(1900, k))
@@ -27,8 +29,8 @@ enum Warmth {
         return u(x, y)
     }
 
-    // The effect of True Tone varies with the room. Approach the limit in
-    // smaller steps as the current white point nears it, even on a large jump.
+    /// Limits increases in True Tone strength as the white point approaches the
+    /// warmth limit. Pass a negative `previous` for the first adjustment.
     static func bounded(_ requested: Double, previous: Float, x: Double, y: Double) -> Float {
         let wanted = min(1, max(0, requested))
         if previous < 0 { return Float(min(0.45, wanted)) }
@@ -37,6 +39,8 @@ enum Warmth {
     }
 }
 
+/// Owns the display lock for the lifetime of the helper process. Initialization
+/// restores settings from any pending journal before accepting a new target.
 final class Engine {
     static let home = DisplayPlatform.home
     static let journal = home.appendingPathComponent("Display.json")
@@ -76,6 +80,8 @@ final class Engine {
         }
     }
 
+    /// Reads display state without taking control or testing writes. Exit codes
+    /// are 0 for ready or active, 1 for a failed check and 2 for a blocking condition.
     static func checkCompatibility(builtIn: Bool) -> (code: Int32, message: String) {
         do {
             let cb = try Brightness()
@@ -117,6 +123,8 @@ final class Engine {
         }
     }
 
+    /// Restores the saved settings and removes the journal only after verification.
+    /// If restoration fails, the journal remains available for a later recovery attempt.
     func restore() throws {
         guard let saved = original else { return }
         try saved.reinstate(cb)
@@ -219,6 +227,9 @@ final class Engine {
         return true
     }
 
+    /// Requests a target in kelvin. A neutral target restores the original settings.
+    /// The engine verifies the stored target when it writes a new setting.
+    /// The visible fade can continue after this call returns.
     func apply(_ kelvin: Double, force: Bool = false, revalidate: Bool = false) throws {
         guard kelvin.isFinite, (1900...6500).contains(kelvin) else { throw DisplayIssue("Invalid temperature.") }
         if kelvin >= 6499.9 { try restore(); return }
@@ -270,8 +281,9 @@ final class Engine {
         }
     }
 
-    // True Tone follows ambient light. Only trim settled targets; never chase
-    // individual frames. Fall back to the native range on an unsafe reading.
+    /// Checks deep warmth against the reported white point. Returns true only
+    /// when a correction fails to bring the reading within bounds and the engine
+    /// switches to a 2700 K minimum for the rest of the session.
     func check() throws -> Bool {
         guard deep, let k = last, uptime >= nextCheck else { return false }
         nextCheck = uptime + 2
@@ -301,6 +313,9 @@ final class Engine {
         return false
     }
 
+    /// Runs the line-based helper protocol. Closing the command pipe triggers
+    /// restoration even if the menu app exits unexpectedly. Recovery-only mode
+    /// restores pending settings during initialization and skips the command loop.
     static func run(recoveryOnly: Bool) -> Int32 {
         signal(SIGPIPE, SIG_IGN)
         setbuf(stdout, nil)
