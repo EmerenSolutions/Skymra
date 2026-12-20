@@ -4,6 +4,8 @@ Skymra runs two processes. The menu app calculates the schedule and the engine c
 
 ## Release observations
 
+The verified [0.4.2 (22) download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) contains 1,085,479 bytes of regular files after extraction. Normal scheduling on this version has not yet been measured.
+
 | Build | Extracted app | Observed workload | Mean CPU (% of one core) | Peak sampled footprint | Interrupt wakeups |
 | --- | ---: | --- | ---: | ---: | ---: |
 | 0.4.1 (17) | 1,085,351 bytes | Waiting for location, 60 seconds | 0.0021% | 16.4 MiB | 8 |
