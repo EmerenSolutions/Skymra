@@ -31,8 +31,10 @@ for counter in build-number.txt "$cache/build-number.txt"; do
 done
 num=$((last + 1))
 plutil -replace CFBundleVersion -string "$num" "$app/Contents/Info.plist"
-codesign --force --timestamp=none --sign "${SIGN_IDENTITY:--}" "$app"
+codesign --force --timestamp=none --options runtime --entitlements Skymra.entitlements \
+    --sign "${SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
+bash Tools/check-location.sh "$app"
 echo "$num" > "$cache/build-number.txt"
 echo "$num" > build-number.txt
 echo "$app"
