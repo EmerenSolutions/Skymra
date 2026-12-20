@@ -149,7 +149,7 @@ struct Baseline: Codable, Equatable {
 
     /// Reads and validates the display schema even during an active override.
     /// Use `capture` to require an idle display before starting a session.
-    static func read(_ cb: Brightness) throws -> (settings: Baseline, night: Brightness.NightStatus, factor: Float) {
+    static func read(_ cb: Brightness) throws -> Snapshot {
         guard let night = cb.nightStatus else { throw DisplayIssue("Cannot read Night Shift status.") }
         guard let range = cb.get(Brightness.range) as? [Float],
             let target = cb.get(Brightness.target) as? [String: Any],
@@ -205,29 +205,46 @@ struct Baseline: Codable, Equatable {
         if cb.get("ColorAdaptationMode") as? Int != mode { try cb.setMode(mode, 0.2); DisplayPlatform.settle(250000) }
     }
 
-    func reinstate(_ cb: Brightness) throws {
-        // Restore independent fields even if one call fails, then verify all of them.
+    /// During crash recovery, touch only the settings still outstanding.
+    /// A failed pass must not overwrite newly conflicting settings on retry.
+    func reinstate(_ cb: Brightness, recovering live: Snapshot? = nil) throws {
+        var pending = live
         for _ in 0..<2 {
             if cb.nightOn != false { try? cb.enabled(cb.blue, false); DisplayPlatform.settle(160000) }
             if cb.get("LabShift") as? [String: Float] != lab { try? cb.put("LabShift", lab as NSDictionary) }
             try? restoreMapping(cb)
             if cb.toneOn != toneEnabled { try? cb.enabled(cb.tone, toneEnabled); DisplayPlatform.settle(180000) }
-            try? cb.put(Brightness.range, range as NSArray)
-            try? cb.put(
-                Brightness.target,
-                [
-                    "BlueLightReductionCCTTargetValue": temperature,
-                    "BlueLightReductionCCTTargetPeriod": period,
-                    "BlueLightReductionCCTTargetCommit": commit,
-                ] as NSDictionary)
-            try? cb.put(
-                Brightness.factor,
-                [
-                    "BlueLightReductionFactorFadePeriod": fade,
-                    "BlueLightReductionFactorValue": Float(0),
-                ] as NSDictionary)
+            if pending?.settings.range != range {
+                try? cb.put(Brightness.range, range as NSArray)
+            }
+            if pending?.settings.matchesTarget(self) != true {
+                try? cb.put(
+                    Brightness.target,
+                    [
+                        "BlueLightReductionCCTTargetValue": temperature,
+                        "BlueLightReductionCCTTargetPeriod": period,
+                        "BlueLightReductionCCTTargetCommit": commit,
+                    ] as NSDictionary)
+            }
+            if pending?.night.enabled != false || pending?.factor != 0 || pending?.settings.fade != fade {
+                try? cb.put(
+                    Brightness.factor,
+                    [
+                        "BlueLightReductionFactorFadePeriod": fade,
+                        "BlueLightReductionFactorValue": Float(0),
+                    ] as NSDictionary)
+            }
             DisplayPlatform.settle(250000)
-            if let state = try? Baseline.capture(cb, verifying: true), state == self { return }
+            if live != nil {
+                let current = try Baseline.read(cb)
+                switch RecoveryPlan.plan(saved: self, live: current) {
+                case .verified: return
+                case .restore, .confirm: pending = current
+                case .conflict, .superseded: throw DisplayIssue(RecoveryPlan.conflict.explanation)
+                }
+            } else if let state = try? Baseline.capture(cb, verifying: true), state == self {
+                return
+            }
         }
         throw DisplayIssue("Restoration incomplete. Check Displays and retry recovery.")
     }

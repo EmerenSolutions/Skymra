@@ -5,9 +5,33 @@ import Foundation
     import SwiftUI
 #endif
 
+/// The switch records user intent. Only the helper can confirm restoration.
+enum RestorationState { case idle, active, restoring, confirmed, failed }
+
 @MainActor
 final class PanelModel: ObservableObject {
     @Published var enabled = true
+    @Published var restoration: RestorationState = .restoring
+
+    var displayLabel: String {
+        switch restoration {
+        case .restoring: return "Restoring…"
+        case .failed: return "Check display"
+        case .active where !enabled: return "Restoring…"
+        case .idle, .active, .confirmed: return enabled ? "Neutral" : "Off"
+        }
+    }
+
+    var detail: String {
+        switch restoration {
+        case .restoring: return "Restoring display settings"
+        case .failed: return "Display settings unconfirmed"
+        case .active where !enabled: return "Restoring display settings"
+        case .confirmed: return enabled ? next : "Display settings restored"
+        case .idle, .active: return enabled ? next : "No Skymra adjustments"
+        }
+    }
+
     @Published var login = true
     @Published var settingsVisible = false
     @Published var evening = 3400
@@ -48,7 +72,7 @@ final class PanelModel: ObservableObject {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Target \(digits) kelvin")
                 } else {
-                    Text(model.enabled ? "Neutral" : "Off")
+                    Text(model.displayLabel).lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
             .font(.system(size: 37, weight: .regular))
@@ -111,8 +135,8 @@ final class PanelModel: ObservableObject {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Skymra").font(.system(size: 14, weight: .semibold))
-                        if !model.enabled || !model.next.isEmpty {
-                            Text(model.enabled ? model.next : "Standard colors")
+                        if !model.detail.isEmpty {
+                            Text(model.detail)
                                 .font(.system(size: 12))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
@@ -123,6 +147,8 @@ final class PanelModel: ObservableObject {
                     Toggle("Skymra", isOn: $model.enabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
+                        .accessibilityLabel("Automatic warmth")
+                        .accessibilityHint(model.detail)
                         .help("Turn automatic warmth on or off")
                 }
                 .padding(.top, 14)

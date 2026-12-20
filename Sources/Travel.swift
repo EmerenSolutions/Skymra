@@ -26,11 +26,18 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
     private var retry: Task<Void, Never>?
     private var nameRequest: Task<Void, Never>?
 
+    /// Listen for permission changes even when Skymra launches or stays off.
+    /// The delegate alone does not request a location or prompt for access.
+    override init() {
+        super.init()
+        manager.delegate = self
+        refresh()
+    }
+
     func start() {
         guard !running else { return }
         running = true
         manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
-        manager.delegate = self
         let monitor = NWPathMonitor()
         network = monitor
         monitor.pathUpdateHandler = { [weak self] path in
@@ -53,12 +60,14 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
         network?.cancel()
         network = nil
         stopRequests()
-        manager.delegate = nil
+        refresh()
     }
 
     private func stopRequests() {
         retry?.cancel()
+        retry = nil
         nameRequest?.cancel()
+        nameRequest = nil
         manager.stopUpdatingLocation()
         if monitoring { manager.stopMonitoringSignificantLocationChanges() }
         monitoring = false
@@ -82,8 +91,17 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
     /// Checks permission before reusing a cached location. Losing authorization
     /// clears the stored fix, while a temporary lookup failure allows offline use.
     func refresh() {
-        guard running else { return }
-        switch manager.authorizationStatus {
+        let access = manager.authorizationStatus
+        guard running else {
+            if access != .authorizedAlways {
+                let hadFix = latitude != nil
+                clearLocation()
+                message = ""
+                if hadFix { onChange() }
+            }
+            return
+        }
+        switch access {
         case .notDetermined:
             // Resetting privacy permissions can skip the denied state.
             clearLocation()
@@ -112,7 +130,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
             schedule(after: 45)
         case .denied, .restricted:
             clearLocation()
-            needsPermission = manager.authorizationStatus == .denied
+            needsPermission = access == .denied
             message =
                 needsPermission ? "Allow Skymra in Location Services." : "Location access is restricted on this Mac."
             onChange()
@@ -124,13 +142,15 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func clearLocation() {
-        stopRequests()
+        if running { stopRequests() }
         latitude = nil
         longitude = nil
         city = nil
         lastFix = .distantPast
         lastRequest = .distantPast
-        UserDefaults.standard.removeObject(forKey: cacheKey)
+        if UserDefaults.standard.object(forKey: cacheKey) != nil {
+            UserDefaults.standard.removeObject(forKey: cacheKey)
+        }
         place = "Location unavailable"
         needsPermission = false
     }
@@ -139,7 +159,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
         retry?.cancel()
         retry = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
-            guard let self, self.running else { return }
+            guard let self, self.acceptsResults() else { return }
             if self.pending {
                 self.manager.stopUpdatingLocation()
                 self.unavailable()
@@ -165,17 +185,21 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
         refresh()
     }
 
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard running else { return }
-        if manager.authorizationStatus == .authorizedAlways {
-            unavailable()
-        } else {
+    /// A queued result can arrive before the authorization change notification.
+    private func acceptsResults() -> Bool {
+        guard manager.authorizationStatus == .authorizedAlways else {
             refresh()
+            return false
         }
+        return running
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if acceptsResults() { unavailable() }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard running, manager.authorizationStatus == .authorizedAlways else { return }
+        guard acceptsResults() else { return }
         let now = Date()
         // A fast clock is tolerated only when we have no recent current fix.
         // Replaying the same future report cannot undo a clock correction.
@@ -244,6 +268,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
     private func resolveName(lat: Double, lon: Double) {
         nameRequest?.cancel()
         nameRequest = Task { [weak self] in
+            guard !Task.isCancelled, self?.acceptsResults() == true else { return }
             let location = CLLocation(latitude: lat, longitude: lon)
             let label: String?
             if #available(macOS 26, *) {
@@ -253,7 +278,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
                 let result = try? await CLGeocoder().reverseGeocodeLocation(location)
                 label = result?.first?.locality
             }
-            guard let self, !Task.isCancelled, self.running, self.latitude == lat, self.longitude == lon,
+            guard let self, !Task.isCancelled, self.acceptsResults(), self.latitude == lat, self.longitude == lon,
                 let label, !label.isEmpty
             else { return }
             self.city = label

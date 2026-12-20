@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from recovery import recovery
+
 HERE = Path(__file__).resolve().parent
 SOURCES = HERE.parents[1] / "Sources"
 OS_BUILD = "26C62"
@@ -15,7 +17,7 @@ LIMITED_STEPS = [str(k) for k in range(2099, 2089, -1)] + ["sync 1900", "2700.12
 
 def build(root):
     # Compile unchanged production logic without linking the live display adapter.
-    sources = [SOURCES / name for name in ("Brightness.swift", "Engine.swift", "UpdateHealth.swift")]
+    sources = [SOURCES / name for name in ("Brightness.swift", "Engine.swift", "Recovery.swift", "UpdateHealth.swift")]
     combined = "\n".join(path.read_text() for path in sources)
     for forbidden in ("usleep", "dlopen", "dlsym", "NSClassFromString", "objc_getClass", "CoreBrightness.framework",
                       "applicationSupportDirectory", "userDomainMask", "UserDefaults", "NSHomeDirectory"):
@@ -64,7 +66,7 @@ def cases():
         yield "exit-" + key, "2100\n3400", "leaving", "did not apply"
     yield "queued", "3400\n3100\noff\nsync 3150\nretry\n3200", "queued", "did not apply"
     # Keep this case last. The worker must leave the recovery file in place.
-    yield "cannot-restore", "2100\noff", "restore", "Restoration incomplete"
+    yield "cannot-restore", "2100\noff 42", "restore", "Restoration incomplete"
 
 
 def feedback(args, root, env, command):
@@ -250,7 +252,7 @@ def main():
     counts = dict(PASS=0, GAP=0, FAIL=0)
     with tempfile.TemporaryDirectory(prefix="skymra-compat-", dir="/private/tmp") as tmp:
         exe = build(Path(tmp))
-        for checks in (diagnostics, updates):
+        for checks in (diagnostics, updates, recovery):
             for name, okay, details in checks(exe):
                 counts["PASS" if okay else "FAIL"] += 1
                 if not okay:

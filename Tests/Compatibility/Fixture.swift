@@ -55,6 +55,10 @@ enum Fixture {
             ],
             "ColorRamp": ["ColorRampWhitePointTarget": [0.46, 0.41]],
         ]
+        if fault.hasSuffix("-zero") {
+            values["ColorAdaptationEnabled"] = false
+            values[Brightness.mapping] = [1: Float(0), 2: 0, 3: 0.8]
+        }
         if fault.hasPrefix("absent-") { values.removeValue(forKey: String(fault.dropFirst(7))) }
         switch fault {
         case "scheduled": values["CBBlueReductionStatus"] = night(false, mode: 1)
@@ -74,6 +78,13 @@ enum Fixture {
         case "active", "foreign":
             values["CBBlueReductionStatus"] = night(true)
             values[Brightness.range] = Engine.span
+            values["ColorAdaptationEnabled"] = false
+            values[Brightness.target] =
+                [
+                    "BlueLightReductionCCTTargetValue": Float(3400),
+                    "BlueLightReductionCCTTargetPeriod": Float(2),
+                    "BlueLightReductionCCTTargetCommit": false,
+                ] as [String: Any]
             values[Brightness.factor] = [
                 "BlueLightReductionFactorValue": Float(1),
                 "BlueLightReductionFactorFadePeriod": Float(-1),
@@ -127,6 +138,24 @@ enum Fixture {
         return values[key] as AnyObject?
     }
 
+    /// Replay every interruption boundary in a new worker without using live
+    /// CoreBrightness or a shared state directory. Plists require string keys.
+    static func recordStep() {
+        var record = values
+        let map = record[Brightness.mapping] as! [Int: Float]
+        record[Brightness.mapping] = Dictionary(uniqueKeysWithValues: map.map { (String($0.key), $0.value) })
+        record["journal"] = try! Data(contentsOf: Engine.journal)
+        let data = try! PropertyListSerialization.data(fromPropertyList: record, format: .binary, options: 0)
+        try! data.write(to: home.appendingPathComponent("step-\(writes).plist"))
+    }
+
+    static func replay() {
+        let data = try! Data(contentsOf: home.appendingPathComponent("replay.plist"))
+        values = try! PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
+        let map = values[Brightness.mapping] as! [String: NSNumber]
+        values[Brightness.mapping] = Dictionary(uniqueKeysWithValues: map.map { (Int($0.key)!, $0.value.floatValue) })
+    }
+
     static func write(_ key: String, _ value: Any) -> Bool {
         precondition(journalExists, "Attempted a write before creating the test journal")
         writes += 1
@@ -159,11 +188,22 @@ enum Fixture {
         {
             precondition(k != 3100 && k != 3150, "Applied a queued command after ERROR")
         }
-        if fault == "cannot-restore", key == Brightness.range, value as? [Float] == original[key] as? [Float] {
+        if ["cannot-restore", "replay-failed"].contains(fault), key == Brightness.range,
+            value as? [Float] == original[key] as? [Float]
+        {
             injected = true
             return false
         }
         values[key] = value
+        if fault.hasPrefix("trace") {
+            if key == "CBBlueReductionStatus" {
+                values[Brightness.factor] = [
+                    "BlueLightReductionFactorValue": nightOn ? Float(1) : Float(0),
+                    "BlueLightReductionFactorFadePeriod": Float(-1),
+                ]
+            }
+            recordStep()
+        }
         if nightOn, key == "LabShift" { labWrites += 1 }
         // Distinguish a live 2700 K fallback from the original 2700 K target
         // written later during recovery, after Night Shift has been disabled.
@@ -245,13 +285,22 @@ struct Compatibility {
             do { try labSteps(); print("LAB OK") } catch { print(error); exit(1) }
             return
         }
+        if Fixture.fault.hasPrefix("replay") { Fixture.replay() }
         if CommandLine.arguments.contains("--check") {
             let result = Engine.checkCompatibility(builtIn: Fixture.fault != "mirrored")
             print("CHECK", Fixture.writes, result.message)
             exit(result.code)
         }
-        let result = Engine.run(recoveryOnly: false)
+        let before = Fixture.values
+        let explicit = CommandLine.arguments.contains("--restore")
+        let recover = explicit || CommandLine.arguments.contains("--recover-if-owned")
+        let result = Engine.run(recoveryOnly: recover, explicitRestore: explicit)
         let restored = NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original)
+        if Fixture.fault.hasPrefix("replay") {
+            let unchanged = NSDictionary(dictionary: Fixture.values).isEqual(to: before)
+            print("REPLAY", Fixture.writes, Fixture.journalExists, unchanged, restored)
+            exit(result)
+        }
         if Fixture.fault == "excess-white" { print("FALLBACK", Fixture.fallback, Fixture.activeTargets) }
         print("TEST", Fixture.writes, Fixture.injected, Fixture.journalExists, restored)
         exit(result)

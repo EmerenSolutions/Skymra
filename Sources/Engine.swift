@@ -48,6 +48,7 @@ final class Engine {
     let cb: Brightness
     private var health: UpdateHealth
     private var original: Baseline?
+    private(set) var recoveryMessage = "No pending display recovery."
     private var last: Double?
     private var deep = false
     private var trim = 0.0
@@ -90,10 +91,9 @@ final class Engine {
             guard builtIn else { return (2, "Waiting for an active, unmirrored built-in display.") }
             guard state.night.available else { return (2, "Night Shift is unavailable in the current display preset.") }
             guard state.night.mode == 0 else { return (2, "Turn off the Night Shift schedule in Displays.") }
-            if saved != nil {
-                guard state.night.enabled, state.settings.range == span else {
-                    return (2, "Recovery settings found without the expected override. Check Skymra before retrying.")
-                }
+            if let saved {
+                let plan = RecoveryPlan.plan(saved: saved, live: state)
+                guard state.night.enabled, plan == .restore else { return (2, plan.explanation) }
                 return (0, "Skymra override detected. Saved recovery settings are valid.")
             }
             guard !state.night.enabled, state.factor == 0 else {
@@ -105,7 +105,7 @@ final class Engine {
         }
     }
 
-    init() throws {
+    init(explicitRestore: Bool = false) throws {
         cb = try Brightness()
         try FileManager.default.createDirectory(at: Self.home, withIntermediateDirectories: true)
         let fd = open(Self.home.appendingPathComponent("Control.lock").path, O_CREAT | O_RDWR, 0o600)
@@ -116,18 +116,38 @@ final class Engine {
         // The lock belongs to this process until the kernel closes it at exit.
         // Check the current OS property layout before the first write, even
         // when starting up with a recovery file from a previous macOS build.
-        original = try Self.recoverySettings()
-        _ = try Baseline.read(cb)
-        if original != nil {
-            try restore()
+        let saved = try Self.recoverySettings()
+        let live = try Baseline.read(cb)
+        if let saved { try recover(saved, live: live, explicit: explicitRestore) }
+    }
+
+    /// A relaunch or helper restart must never authorize writes just because a
+    /// file exists. Keep ambiguous journals until a deliberate --restore.
+    private func recover(_ saved: Baseline, live: Baseline.Snapshot, explicit: Bool) throws {
+        let plan = RecoveryPlan.plan(saved: saved, live: live)
+        switch plan {
+        case .verified:
+            try FileManager.default.removeItem(at: Self.journal)
+            recoveryMessage = "Display settings already restored. No display changes made."
+        case .superseded where explicit:
+            let archive = Self.home.appendingPathComponent("Display-\(UUID().uuidString).superseded")
+            try FileManager.default.moveItem(at: Self.journal, to: archive)
+            recoveryMessage = "Kept current display settings. Archived Display.json as \(archive.lastPathComponent)."
+        case .conflict, .superseded:
+            throw DisplayIssue(plan.explanation)
+        case .confirm, .restore:
+            guard plan == .restore || explicit else { throw DisplayIssue(plan.explanation) }
+            original = saved
+            try restore(recovering: live)
+            recoveryMessage = "Restored and verified the saved display settings."
         }
     }
 
     /// Restores the saved settings and removes the journal only after verification.
     /// If restoration fails, the journal remains available for a later recovery attempt.
-    func restore() throws {
+    func restore(recovering live: Baseline.Snapshot? = nil) throws {
         guard let saved = original else { return }
-        try saved.reinstate(cb)
+        try saved.reinstate(cb, recovering: live)
         try health.verifyRestore(cb, saved: saved)
         try FileManager.default.removeItem(at: Self.journal)
         health.didRestore()
@@ -188,9 +208,7 @@ final class Engine {
             // Skip the write only if macOS still has the expected shift.
             return
         }
-        let a = (saved.lab["a"] ?? -4.5) * (1 - strength) + 10.2 * strength
-        let b = (saved.lab["b"] ?? 2.1) * (1 - strength) + 9 * strength
-        let lab = ["a": a, "b": b]
+        let lab = saved.labShift(strength: strength)
         try cb.put("LabShift", lab as NSDictionary)
         expectedLab = lab
     }
@@ -316,12 +334,15 @@ final class Engine {
     /// Runs the line-based helper protocol. Closing the command pipe triggers
     /// restoration even if the menu app exits unexpectedly. Recovery-only mode
     /// restores pending settings during initialization and skips the command loop.
-    static func run(recoveryOnly: Bool) -> Int32 {
+    static func run(recoveryOnly: Bool, explicitRestore: Bool = false) -> Int32 {
         signal(SIGPIPE, SIG_IGN)
         setbuf(stdout, nil)
         do {
-            let engine = try Engine()
-            if recoveryOnly { return 0 }
+            let engine = try Engine(explicitRestore: explicitRestore)
+            if recoveryOnly {
+                print(engine.recoveryMessage)
+                return 0
+            }
             do {
                 print("READY")
                 // EOF from the parent (including a force-quit) restores the journal.
@@ -349,6 +370,13 @@ final class Engine {
                                 // Do not let a queued temperature reapply warmth
                                 // after a failed command. Only a user retry resets it.
                                 if line == "retry" { failed = false; continue }
+                                // Only this reply, after verified restoration, can acknowledge
+                                // the corresponding off request. Keep plain off for CLI clients.
+                                if line.hasPrefix("off "), let request = UInt64(line.dropFirst(4)) {
+                                    try engine.restore()
+                                    print("RESTORED \(request)")
+                                    continue
+                                }
                                 if failed && line != "off" { continue }
                                 if line == "off" {
                                     try engine.restore()

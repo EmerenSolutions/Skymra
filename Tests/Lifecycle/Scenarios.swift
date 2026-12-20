@@ -7,6 +7,8 @@ private enum Fixture {
     static let home = Bundle.main.executableURL!.deletingLastPathComponent()
     static let log = home.appendingPathComponent("commands")
     static let next = home.appendingPathComponent("reply")
+    static let release = home.appendingPathComponent("release-reply")
+    static let recoveryHold = home.appendingPathComponent("hold-recovery")
     static let startup = home.appendingPathComponent("startup-failure")
     static func record(_ command: String) {
         let file = try! FileHandle(forWritingTo: log)
@@ -16,7 +18,14 @@ private enum Fixture {
     }
     static func child(_ option: String) {
         setbuf(stdout, nil)
-        if option == "--restore" { record("RESTORE"); return }
+        if option == "--recover-if-owned" {
+            record("RESTORE")
+            for _ in 0..<500 {
+                if !FileManager.default.fileExists(atPath: recoveryHold.path) { break }
+                usleep(10000)
+            }
+            return
+        }
         precondition(option == "--engine")
         if let message = try? String(contentsOf: startup, encoding: .utf8) {
             try! FileManager.default.removeItem(at: startup)
@@ -25,24 +34,49 @@ private enum Fixture {
         }
         print("READY")
         while let command = readLine() {
+            let request = command.hasPrefix("off ") ? UInt64(command.dropFirst(4)) : nil
+            let acknowledgement = request.map { "RESTORED " + String($0) } ?? "OK"
             record(command)
             if let reply = try? String(contentsOf: next, encoding: .utf8) {
                 try! FileManager.default.removeItem(at: next)
                 if reply == "EXIT" { exit(17) }
-                if reply == "FAIL_OFF" {
+                if reply == "WARN_LATER" {
+                    for _ in 0..<500 {
+                        if FileManager.default.fileExists(atPath: release.path) { break }
+                        usleep(10000)
+                    }
+                    try? FileManager.default.removeItem(at: release)
+                    print("WARN Limit\nWARN Limit")
+                } else if reply == "DELAY" || reply == "MISSING" {
+                    guard let request else { fatalError("Expected an identified off request") }
+                    print("OK")
+                    print("WARN Old command")
+                    print("RESTORED " + String(request - 1))
+                    if reply == "DELAY" {
+                        for _ in 0..<500 {
+                            if FileManager.default.fileExists(atPath: release.path) { break }
+                            usleep(10000)
+                        }
+                        try? FileManager.default.removeItem(at: release)
+                        print(acknowledgement)
+                    }
+                } else if reply == "FAIL_OFF" {
                     Self.reply("ERROR Failed restore")
                     print("ERROR Test error")
                 } else {
                     print(reply)
                 }
-            } else {
-                print("OK")
+            } else if command != "retry" {
+                print(acknowledgement)
             }
         }
         record("EOF")
     }
     static func reply(_ line: String) { try! line.write(to: next, atomically: true, encoding: .utf8) }
     static var commands: [String] {
+        rawCommands.map { $0.hasPrefix("off ") ? "off" : $0 }
+    }
+    static var rawCommands: [String] {
         (try! String(contentsOf: log, encoding: .utf8)).split(separator: "\n").map(String.init)
     }
 }
@@ -80,7 +114,7 @@ struct Scenarios {
             return
         }
         try! Data().write(to: Fixture.log)
-        let app = SkymraController()
+        let app = SkymraController(restoreTimeout: 0.6)
         let model = app.model
         let travel = Travel.current!
         let prefs = UserDefaults.standard
@@ -235,6 +269,21 @@ struct Scenarios {
             model.kelvin == warm && updates == 0 && app.tooltip == "Skymra · 5318 K",
             "unchanged readout skips panel publication, including after OK")
 
+        // Change the clock between command and warning. Recomputing on WARN
+        // would send another target and turn a moving fade into a reply loop.
+        Fixture.reply("WARN_LATER")
+        system(NSApplication.didChangeScreenParametersNotification)
+        let warnedCount = Fixture.commands.count
+        let warnedTimer = app.pendingTimer
+        TestClock.now.addTimeInterval(1)
+        try! Data().write(to: Fixture.release)
+        until { model.message == "Limit" }
+        wait()
+        expect(
+            model.message == "Limit" && Fixture.commands.count == warnedCount && app.pendingTimer === warnedTimer,
+            "a warning updates presentation without rescheduling a moving fade")
+        TestClock.now.addTimeInterval(-1)
+
         func slowTimer() -> Bool {
             guard let timer = app.pendingTimer else { return false }
             return (895...901).contains(timer.fireDate.timeIntervalSinceNow) && timer.tolerance == 1
@@ -270,9 +319,20 @@ struct Scenarios {
         expect(
             Fixture.commands.suffix(2) == ["retry", "5317.724"] && app.pendingTimer?.tolerance == 0,
             "Retry resumes the current ramp immediately")
+        Fixture.reply("DELAY")
         model.enabled = false
+        until { Fixture.commands.last == "off" }
         wait()
-        expect(app.pendingTimer == nil && app.tooltip == "Skymra · Off", "off stops all timer updates")
+        expect(
+            model.restoration == .restoring && model.displayLabel == "Restoring…" && model.kelvin == nil,
+            "generic OK, stale warning and wrong request cannot confirm Off")
+        expect(
+            app.pendingTimer == nil && app.tooltip == "Skymra · Restoring…"
+                && model.detail != "Display settings restored",
+            "off stops the solar timer while the helper restores")
+        try! Data().write(to: Fixture.release)
+        until { model.restoration == .confirmed }
+        expect(model.displayLabel == "Off" && app.tooltip == "Skymra · Off", "only matching restore confirms Off")
         expect(
             !travel.running && !prefs.bool(forKey: "enabled") && Fixture.commands.last == "off",
             "off persists and restores")
@@ -281,6 +341,19 @@ struct Scenarios {
         model.enabled = true
         wait()
         expect(travel.running && model.kelvin == warm, "re-enable computes current ramp")
+
+        // A re-enable while restoration is pending must recompute after the matching response.
+        Fixture.reply("DELAY")
+        model.enabled = false
+        until { Fixture.commands.last == "off" }
+        model.enabled = true
+        wait()
+        expect(
+            Fixture.commands.last == "off" && model.restoration == .restoring,
+            "warmth waits behind the pending restoration")
+        try! Data().write(to: Fixture.release)
+        until { model.kelvin == warm }
+        expect(model.restoration == .active && model.kelvin == warm, "re-enable resumes after restoration")
 
         // The safety timer still runs in continuous daylight or darkness.
         // Its internal deadline must never become a moving label in the menu.
@@ -349,6 +422,39 @@ struct Scenarios {
         expect(
             Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.kelvin == 2000 && model.message.isEmpty,
             "explicit retry restores target")
+        Fixture.reply("MISSING")
+        model.enabled = false
+        until { model.restoration == .failed }
+        expect(
+            !model.enabled && model.message.contains("timed out") && model.actionTitle == "Retry",
+            "missing acknowledgement reaches a bounded failure")
+        expect(
+            app.tooltip == "Skymra · Check display" && model.detail != "Display settings restored",
+            "no success presentation on timeout")
+        let missing = Fixture.rawCommands.last
+        model.action()
+        until { model.restoration == .confirmed }
+        expect(
+            model.message.isEmpty && !model.enabled && model.displayLabel == "Off",
+            "retry while disabled restores without warming")
+        expect(
+            Fixture.rawCommands.last != missing && Fixture.commands.suffix(2) == ["retry", "off"],
+            "retry requests a fresh acknowledgement")
+        model.enabled = true
+        until { Fixture.commands.last == "2000.000" }
+
+        Fixture.reply("DELAY")
+        model.enabled = false
+        until { model.restoration == .failed }
+        try! Data().write(to: Fixture.release)
+        wait(0.12)
+        expect(
+            model.restoration == .failed && model.message.contains("timed out"),
+            "matching success after the deadline cannot silently clear the failure")
+        model.enabled = true
+        until { Fixture.commands.last == "2000.000" }
+        expect(model.restoration == .active, "explicit re-enable verifies recovery then warms")
+
         Fixture.reply("FAIL_OFF")
         model.enabled = false
         until { model.message == "Failed restore" }
@@ -359,8 +465,9 @@ struct Scenarios {
         model.enabled = true
         until { Fixture.commands.last == "2000.000" }
         expect(
-            Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.message.isEmpty,
+            Fixture.commands.suffix(3) == ["retry", "off", "2000.000"] && model.message.isEmpty,
             "explicit re-enable releases the fault latch")
+        try! Data().write(to: Fixture.recoveryHold)
         Fixture.reply("EXIT")
         system(NSApplication.didChangeScreenParametersNotification)
         until { Fixture.commands.last == "RESTORE" }
@@ -368,13 +475,37 @@ struct Scenarios {
         let incompatible = "Incompatible display interface"
         try! incompatible.write(to: Fixture.startup, atomically: true, encoding: .utf8)
         model.action()
-        until { Fixture.commands.filter { $0 == "RESTORE" }.count == 2 }
+        wait()
+        expect(
+            model.restoration == .restoring && FileManager.default.fileExists(atPath: Fixture.startup.path),
+            "Retry waits for the running recovery process to release its lock")
+        try! FileManager.default.removeItem(at: Fixture.recoveryHold)
+        until { model.message == incompatible }
+        wait()
+        expect(Fixture.commands.filter { $0 == "RESTORE" }.count == 1, "failed startup avoids redundant recovery")
         expect(
             model.message == incompatible && model.actionTitle == "Retry" && model.kelvin == nil,
             "retain the specific startup error after immediate helper exit")
         model.action()
         until { Fixture.commands.last == "2000.000" }
         expect(Fixture.commands.last == "2000.000", "retry starts replacement child")
+        // A crash cannot count as confirmation even if the child already read off.
+        Fixture.reply("EXIT")
+        model.enabled = false
+        until { Fixture.commands.filter { $0 == "RESTORE" }.count == 2 }
+        expect(
+            Fixture.commands.suffix(2) == ["off", "RESTORE"] && model.restoration == .failed
+                && model.displayLabel == "Check display" && model.actionTitle == "Retry",
+            "unacknowledged off and worker exit leave an actionable failure")
+        let exitCount = Fixture.commands.count
+        model.action()
+        until { model.restoration == .idle }
+        expect(
+            !model.enabled && model.displayLabel == "Off" && model.message.isEmpty
+                && Fixture.commands.count == exitCount, "retry after a crash while off starts idle")
+        model.enabled = true
+        until { Fixture.commands.last == "2000.000" }
+
         // Quit before the preferences debounce or next run-loop turn.
         model.evening = 4100
         model.night = 2200

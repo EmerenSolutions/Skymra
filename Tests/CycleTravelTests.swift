@@ -15,11 +15,12 @@ private func check(
 // Compile only with Sources/Solar.swift and Sources/Travel.swift. Module-local
 // test doubles shadow the platform services that Travel would otherwise call.
 // No live location requests, network monitoring, geocoding or defaults writes.
-enum NSApp { static let isActive = false }
+enum NSApp { static var isActive = false }
 
 final class UserDefaults {
     static let standard = UserDefaults()
     private var values: [String: Any] = [:]
+    func object(forKey key: String) -> Any? { values[key] }
     func dictionary(forKey key: String) -> [String: Any]? { values[key] as? [String: Any] }
     func set(_ value: Any, forKey key: String) { values[key] = value }
     func removeObject(forKey key: String) { values.removeValue(forKey: key) }
@@ -34,33 +35,51 @@ protocol CLLocationManagerDelegate: AnyObject {
 final class CLLocationManager {
     static var status: CLAuthorizationStatus = .authorizedAlways
     static var requests = 0
+    static weak var current: CLLocationManager?
+    private(set) var monitoring = false
+    init() { Self.current = self }
     var authorizationStatus: CLAuthorizationStatus { Self.status }
     var desiredAccuracy = 0.0
     weak var delegate: CLLocationManagerDelegate?
     static func significantLocationChangeMonitoringAvailable() -> Bool { true }
-    func startMonitoringSignificantLocationChanges() {}
-    func stopMonitoringSignificantLocationChanges() {}
+    func startMonitoringSignificantLocationChanges() { monitoring = true }
+    func stopMonitoringSignificantLocationChanges() { monitoring = false }
     func stopUpdatingLocation() {}
     func requestWhenInUseAuthorization() { preconditionFailure("Unexpected permission request") }
     func requestLocation() { Self.requests += 1 }
 }
 
 final class NWPathMonitor {
+    static var active = 0
     var pathUpdateHandler: ((NWPath) -> Void)?
-    func start(queue: DispatchQueue) {}
-    func cancel() {}
+    func start(queue: DispatchQueue) { Self.active += 1 }
+    func cancel() { Self.active -= 1 }
+}
+
+@MainActor private enum Geocoder {
+    static var requests = 0
+    static var beforeReply: (() -> Void)?
+    static func label() -> String {
+        requests += 1
+        beforeReply?()
+        return "Test city"
+    }
 }
 
 struct MKReverseGeocodingRequest {
     struct Result { let addressRepresentations: Address? }
     struct Address { let cityName: String? }
     init?(location: CLLocation) {}
-    var mapItems: [Result] { get async throws { [] } }
+    @MainActor var mapItems: [Result] {
+        get async throws { [Result(addressRepresentations: Address(cityName: Geocoder.label()))] }
+    }
 }
 
 struct CLGeocoder {
     struct Placemark { let locality: String? }
-    func reverseGeocodeLocation(_ location: CLLocation) async throws -> [Placemark] { [] }
+    @MainActor func reverseGeocodeLocation(_ location: CLLocation) async throws -> [Placemark] {
+        [Placemark(locality: Geocoder.label())]
+    }
 }
 
 @main
@@ -342,7 +361,86 @@ struct CycleTravelTests {
         )
     }
 
-    @MainActor static func main() {
+    @MainActor static func checkPrivacy() async {
+        let defaults = UserDefaults.standard
+        let key = "lastSolarLocation"
+        let cached: [String: Any] = [
+            "lat": stockholm.lat, "lon": stockholm.lon, "city": "Saved city",
+            "timestamp": Date().addingTimeInterval(-30),
+        ]
+        let incoming = CLLocation(latitude: saigon.lat, longitude: saigon.lon)
+        let blocked: [CLAuthorizationStatus] = [.denied, .restricted, .notDetermined]
+        NSApp.isActive = true  // The fake permission prompt traps on unexpected access.
+        defer { NSApp.isActive = false }
+        for status in blocked {
+            let requests = CLLocationManager.requests
+            CLLocationManager.status = status
+            defaults.set(cached, forKey: key)
+            let disabled = Travel()
+            let passive = CLLocationManager.current!
+            check(passive.delegate === disabled, "Disabled launch must observe permission changes")
+            check(disabled.latitude == nil && defaults.object(forKey: key) == nil, "Disabled launch kept a revoked fix")
+            disabled.requestPermissionIfNeeded()
+            CLLocationManager.status = .authorizedAlways
+            passive.delegate?.locationManagerDidChangeAuthorization(passive)
+            check(CLLocationManager.requests == requests && !passive.monitoring && NWPathMonitor.active == 0)
+
+            defaults.set(cached, forKey: key)
+            let travel = Travel()
+            let manager = CLLocationManager.current!
+            check(travel.latitude == nil && defaults.object(forKey: key) != nil, "Authorized offline cache was lost")
+            travel.start()
+            check(manager.monitoring && travel.place == "Saved city")
+            travel.stop()
+            check(!manager.monitoring && NWPathMonitor.active == 0 && defaults.object(forKey: key) != nil)
+            var changes = 0
+            travel.onChange = { changes += 1 }
+            CLLocationManager.status = status
+            manager.delegate?.locationManagerDidChangeAuthorization(manager)
+            check(changes == 1, "The disabled panel must forget the old city and solar times")
+            check(travel.latitude == nil && travel.longitude == nil && travel.place != "Saved city")
+            check(defaults.object(forKey: key) == nil && !travel.needsPermission && travel.message.isEmpty)
+            manager.delegate?.locationManager(manager, didUpdateLocations: [incoming])
+            manager.delegate?.locationManager(manager, didFailWithError: NSError(domain: "Cancelled", code: 1))
+            CLLocationManager.status = .authorizedAlways
+            manager.delegate?.locationManagerDidChangeAuthorization(manager)
+            manager.delegate?.locationManager(manager, didUpdateLocations: [incoming])
+            check(changes == 1 && defaults.object(forKey: key) == nil && travel.latitude == nil)
+            check(CLLocationManager.requests == requests + 1 && !manager.monitoring && NWPathMonitor.active == 0)
+            travel.start()
+            check(
+                travel.latitude == nil && CLLocationManager.requests == requests + 2, "Re-enable reused a revoked fix")
+            travel.stop()
+        }
+
+        // Deliver the result first, before the authorization notification.
+        let travel = Travel()
+        let manager = CLLocationManager.current!
+        travel.start()
+        travel.locationManager(manager, didUpdateLocations: [incoming])
+        CLLocationManager.status = .denied
+        travel.locationManager(manager, didUpdateLocations: [incoming])
+        check(travel.needsPermission && travel.latitude == nil && defaults.object(forKey: key) == nil)
+        travel.stop()
+        CLLocationManager.status = .authorizedAlways
+        travel.start()
+        travel.locationManager(manager, didUpdateLocations: [incoming])
+        travel.stop()
+        await Task { @MainActor in }.value
+        check(Geocoder.requests == 0, "Cancelled task sent coordinates to the geocoder")
+        Geocoder.beforeReply = { CLLocationManager.status = .denied }
+        travel.start()
+        travel.locationManager(manager, didUpdateLocations: [incoming])
+        await Task { @MainActor in }.value
+        check(Geocoder.requests == 1 && travel.needsPermission, "Ignored authorization loss during geocoding")
+        check(travel.latitude == nil && travel.place != "Test city" && defaults.object(forKey: key) == nil)
+        travel.stop()
+        Geocoder.beforeReply = nil
+        CLLocationManager.status = .authorizedAlways
+        print("PASS  Disabled launch, revocation, reset, re-enable, cancelled requests and late city lookups.")
+    }
+
+    @MainActor static func main() async {
         let original = NSTimeZone.default
         defer { NSTimeZone.default = original }
         let days: [(City, String, Double)] = [
@@ -356,5 +454,6 @@ struct CycleTravelTests {
         let total = days.reduce(0) { $0 + checkDay($1.0, $1.1, hours: $1.2) }
         print("PASS  \(days.count) full days, \(total) five-second intervals, 720 deadlines per hourly fade.")
         checkTravel()
+        await checkPrivacy()
     }
 }

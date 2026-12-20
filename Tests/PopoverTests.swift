@@ -27,6 +27,30 @@ struct PopoverTests {
             precondition(icon.isTemplate && icon.size == NSSize(width: 21, height: 21))
         }
         let model = PanelModel()
+        for state in [RestorationState.restoring, .failed, .idle, .confirmed] {
+            model.enabled = false
+            model.restoration = state
+            precondition((model.displayLabel == "Off") == (state == .confirmed || state == .idle))
+            precondition((model.detail == "Display settings restored") == (state == .confirmed))
+            let status = NSHostingView(rootView: SkymraPopover(model: model))
+            precondition(status.fittingSize.width == 336 && (260...330).contains(status.fittingSize.height))
+        }
+        // A pending restore must not trap keyboard navigation in the overview.
+        model.restoration = .restoring
+        let pending = NSHostingView(rootView: SkymraPopover(model: model))
+        let panel = NSWindow(
+            contentRect: NSRect(origin: .zero, size: pending.fittingSize),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        panel.contentView = pending
+        pending.layoutSubtreeIfNeeded()
+        let settingsKey = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+            characters: ",", charactersIgnoringModifiers: ",",
+            isARepeat: false, keyCode: 43)!
+        precondition(pending.performKeyEquivalent(with: settingsKey) && model.settingsVisible)
+        model.settingsVisible = false
+        model.restoration = .confirmed
         model.place = "A place name that is too long to fit on one line"
         model.sunrise = Date()
         model.sunset = Date().addingTimeInterval(36000)
