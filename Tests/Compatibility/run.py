@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Offline compatibility tests. Run with python3 Tests/Compatibility/run.py from Skymra."""
+from contextlib import contextmanager
 import json
+import os
+import plistlib
 import select
 from pathlib import Path
 import subprocess
@@ -17,7 +20,8 @@ LIMITED_STEPS = [str(k) for k in range(2099, 2089, -1)] + ["sync 1900", "2700.12
 
 def build(root):
     # Compile unchanged production logic without linking the live display adapter.
-    sources = [SOURCES / name for name in ("Brightness.swift", "Engine.swift", "Recovery.swift", "UpdateHealth.swift")]
+    sources = [SOURCES / name for name in ("Brightness.swift", "Engine.swift", "Recovery.swift",
+                                           "Solar.swift", "UpdateHealth.swift")]
     combined = "\n".join(path.read_text() for path in sources)
     for forbidden in ("usleep", "dlopen", "dlsym", "NSClassFromString", "objc_getClass", "CoreBrightness.framework",
                       "applicationSupportDirectory", "userDomainMask", "UserDefaults", "NSHomeDirectory"):
@@ -32,6 +36,10 @@ def build(root):
 def cases():
     yield "control", "2100", "success", ""
     yield "control-evening", "3400", "success", ""
+    yield "wake-command", "wake 3075", "success", ""
+    yield "stuck-factor", "3400", "ignored", "did not confirm"
+    yield "wake-stuck-factor", "wake 3400", "ignored", "did not confirm"
+    yield "ignore-evening", "wake 3400", "ignored", "did not prepare"
     yield "ignore-evening", "3400", "ignored", "did not apply"
     for fault in ("old", "new", "framework"):
         yield fault, "2100", "startup", "requires a compatible"
@@ -53,6 +61,10 @@ def cases():
         yield fault, "2100", "startup", ""
     yield "scheduled", "2100", "baseline", "Turn off"
     yield "unavailable", "2100", "baseline", "unavailable"
+    for fault in ("missing-", "changed-"):
+        yield fault + "CBBlueLightClient.setEnabled:withOption:", "3400", "baseline", "Unsupported CoreBrightness interface"
+    for fault in ("timed-override", "unknown-override", "unsupported-override", "timestamped-override"):
+        yield fault, "3400", "ignored", "did not confirm"
     for name in ("CBBlueReductionStatus", "BlueLightReductionCCTRange", "ColorAdaptationModeMapping",
                  "ColorAdaptationMode", "ColorAdaptationEnabled", "LabShift", "BlueLightReductionCCTTargetKey"):
         yield "reject-" + name, "2100", "rejected", ""
@@ -64,7 +76,7 @@ def cases():
     yield "lost-white", "2100", "feedback-error", "white point"
     for key in ("LabShift", "ColorAdaptationMode", "ColorAdaptationModeMapping"):
         yield "exit-" + key, "2100\n3400", "leaving", "did not apply"
-    yield "queued", "3400\n3100\noff\nsync 3150\nretry\n3200", "queued", "did not apply"
+    yield "queued", "3400\n3100\noff\nsync 3150\nwake 3150\nretry\n3200", "queued", "did not apply"
     # Keep this case last. The worker must leave the recovery file in place.
     yield "cannot-restore", "2100\noff 42", "restore", "Restoration incomplete"
 
@@ -188,6 +200,8 @@ def diagnostics(exe):
     env = {"HOME": str(root), "CFFIXED_USER_HOME": str(root), "TEST_OS_BUILD": OS_BUILD}
     for fault, saved, code, word in [
         ("control", None, 0, "ready"), ("active", snapshot, 0, "override"),
+        ("timed-active", dict(snapshot, skymraSession={}), 2, "conflict"),
+        ("missing-CBBlueLightClient.setEnabled:withOption:", None, 1, "Unsupported"),
         ("foreign", None, 2, "already active"), ("mirrored", None, 2, "built-in"),
         ("control", snapshot, 2, "Recovery"), ("unavailable", None, 2, "unavailable"),
         ("scheduled", None, 2, "schedule"), ("new", None, 1, "compatible"),
@@ -229,9 +243,69 @@ def diagnostics(exe):
             not journal.exists() and not (directory / "VerifiedOSBuild").exists())
     yield "update-recovery-only", okay, child.stdout + child.stderr
 
+    # A missing acquisition selector must never disable the original recovery path.
+    journal.write_text(json.dumps(snapshot))
+    child = subprocess.run([exe, "missing-CBBlueLightClient.setEnabled:withOption:"], cwd=root,
+                           env=env, text=True, capture_output=True, input="off\n", timeout=10)
+    okay = (child.returncode == 0 and child.stdout.startswith("READY\nOK\n") and not journal.exists()
+            and child.stdout.endswith(" false false true\n"))
+    yield "session-recovery", okay, child.stdout + child.stderr
+
     # Check repeated Lab shifts, drift and forced correction at a fixed white point.
     child = subprocess.run([exe, "bounded-lab"], cwd=root, env=env, text=True, capture_output=True, timeout=10)
     yield "bounded-lab", child.returncode == 0 and child.stdout.strip() == "LAB OK", child.stdout + child.stderr
+
+
+@contextmanager
+def isolated_worker(exe):
+    """Give each new session a private display journal, even if a test aborts."""
+    with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+        root = Path(tmp)
+        binary = root / exe.name
+        os.link(exe, binary)
+        env = {"HOME": tmp, "CFFIXED_USER_HOME": tmp, "TEST_OS_BUILD": OS_BUILD}
+        def run(*args, commands=""):
+            return subprocess.run([binary, *args], cwd=root, env=env, input=commands, text=True,
+                                  capture_output=True, timeout=10)
+
+        yield run, root / "state"
+
+
+def session_recovery(exe):
+    """Replay a captured fixture session after losing the acquisition selector."""
+    with isolated_worker(exe) as (run, directory):
+        journal = directory / "Display.json"
+        trace = run("trace", commands="3400\noff 42\n")
+        snapshots = (plistlib.loads(path.read_bytes()) for path in directory.glob("step-*.plist"))
+        saved = next((state for state in snapshots if state["CBBlueReductionStatus"]["BlueReductionEnabled"]
+                      and state["BlueLightReductionCCTTargetKey"]["BlueLightReductionCCTTargetValue"] == 3400), None)
+        if trace.returncode or "RESTORED 42" not in trace.stdout or not saved:
+            yield "session-recovery-trace", False, trace.stdout + trace.stderr
+            return
+        raw = saved.pop("journal")
+        (directory / "replay.plist").write_bytes(plistlib.dumps(saved))
+        for fault in ("missing-", "changed-"):
+            journal.write_bytes(raw)
+            child = run("replay", fault + "CBBlueLightClient.setEnabled:withOption:", "--recover-if-owned")
+            okay = (child.returncode == 0 and "Restored and verified" in child.stdout
+                    and child.stdout.endswith(" false false true\n") and not journal.exists())
+            yield "active-recovery-" + fault + "selector", okay, child.stdout + child.stderr
+
+    for fault, expected in [
+        ("session-steps", "SESSION OK"), ("wake-morning", "MORNING OK"),
+        ("wake-evening", "WAKE OK"), ("wake-deep", "WAKE OK"), ("wake-bounded", "WAKE OK"),
+        ("wake-delayed", "WAKE OK"), ("wake-slow", "WAKE OK"),
+        ("delayed-factor", "FACTOR OK"), ("wake-delayed-factor", "FACTOR OK"),
+        ("external-timed", "CONFLICT OK"), ("external-unknown", "CONFLICT OK"),
+        ("external-missing", "CONFLICT OK"),
+    ]:
+        with isolated_worker(exe) as (run, directory):
+            child = run(fault)
+            conflict = expected == "CONFLICT OK"
+            okay = (child.returncode == 0 and child.stdout.strip() == expected
+                    and (directory / "Display.json").is_file() == conflict
+                    and (directory / "Display.conflict").is_file() == conflict)
+            yield fault, okay, child.stdout + child.stderr
 
 
 def updates(exe):
@@ -248,6 +322,7 @@ def updates(exe):
         ("same", OS_BUILD, "update-apply", "3400\noff", OS_BUILD, False),
         ("ordinary-guard", OS_BUILD, "ignore-evening", "3400", OS_BUILD, True),
         ("changed", updated, "update-apply", "3400", OS_BUILD, True),
+        ("strength", updated, "update-factor", "3400", OS_BUILD, True),
         ("restore-read", updated, "update-restore", "3400\noff", OS_BUILD, True),
         ("retry", updated, "update-apply", "3400\nretry\n3300\noff", updated, True),
         ("verified", updated, "update-restore", "3400\noff", updated, False),
@@ -275,7 +350,7 @@ def main():
     counts = dict(PASS=0, GAP=0, FAIL=0)
     with tempfile.TemporaryDirectory(prefix="skymra-compat-", dir="/private/tmp") as tmp:
         exe = build(Path(tmp))
-        for checks in (diagnostics, updates, recovery, identified_commands):
+        for checks in (diagnostics, updates, session_recovery, recovery, identified_commands):
             for name, okay, details in checks(exe):
                 counts["PASS" if okay else "FAIL"] += 1
                 if not okay:

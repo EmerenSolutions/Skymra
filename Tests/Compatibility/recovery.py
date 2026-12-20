@@ -13,6 +13,8 @@ def recovery(exe):
     for suffix in ("", "-zero"):
         for name, okay, details in replay_session(exe, suffix):
             yield name + suffix, okay, details
+    for target in (3375.25, 1900):
+        yield from replay_session(exe, "", wake=target)
     yield from active_conflicts(exe)
     yield from interrupted_commands(exe)
 
@@ -121,6 +123,7 @@ def restart_conflict(binary, env, saved, name, verify_baseline):
     # --restore before repairing the remaining target or mapping.
     state = plistlib.loads(replay.read_bytes())
     state["CBBlueReductionStatus"]["BlueReductionEnabled"] = False
+    state["CBBlueReductionStatus"]["BlueLightReductionAlgoOverride"] = 0
     state["BlueLightReductionFactor"]["BlueLightReductionFactorValue"] = 0.0
     replay.write_bytes(plistlib.dumps(state))
     proc = run("replay", "--recover-if-owned")
@@ -131,7 +134,7 @@ def restart_conflict(binary, env, saved, name, verify_baseline):
     yield name + "-inactive-explicit", okay, proc.stdout + proc.stderr
 
 
-def replay_session(exe, suffix):
+def replay_session(exe, suffix, wake=None):
     root = exe.parent
     directory = root / "state"
     journal = directory / "Display.json"
@@ -142,10 +145,11 @@ def replay_session(exe, suffix):
         return subprocess.run([exe, *args], cwd=root, env=env, input=commands, capture_output=True,
                               text=True, timeout=10)
 
-    trace = worker("trace" + suffix, commands="3400\n2100\n2050\n3400\n1900\n1901\noff 42\n")
+    commands = f"wake {wake}\n" if wake else "3400\n2100\n2050\n3400\n1900\n1901\n"
+    trace = worker("trace" + suffix, commands=commands + "off 42\n")
     steps = sorted(directory.glob("step-*.plist"), key=lambda f: int(f.stem.split("-")[1]))
-    okay = (trace.returncode == 0 and not journal.exists() and len(steps) > 25
-            and trace.stdout.splitlines()[:-1] == ["READY"] + ["OK"] * 6 + ["RESTORED 42"])
+    okay = (trace.returncode == 0 and not journal.exists() and len(steps) > (7 if wake else 25)
+            and trace.stdout.splitlines()[:-1] == ["READY"] + ["OK"] * len(commands.splitlines()) + ["RESTORED 42"])
     yield "tagged-restore-and-trace", okay, trace.stdout + trace.stderr
     if not okay:
         return
@@ -167,7 +171,10 @@ def replay_session(exe, suffix):
         backups = list(directory.glob("Display-*.superseded"))
         retained = journal.exists() and journal.read_bytes() == raw
         okay = message in proc.stdout
-        if expected == "reject":
+        if expected in ("ready", "blocked"):
+            okay &= (proc.returncode == (0 if expected == "ready" else 2) and retained
+                     and proc.stdout.startswith("CHECK 0 "))
+        elif expected == "reject":
             okay &= (proc.returncode == 1 and retained and "REPLAY 0 true true " in proc.stdout)
         elif expected == "failed":
             okay &= proc.returncode == 1 and retained and " true false false" in proc.stdout
@@ -202,16 +209,23 @@ def replay_session(exe, suffix):
                      and (state["ColorAdaptationMode"] != baseline["ColorAdaptationMode"]
                           or state[mapping] != baseline[mapping]))
         zero_mode = state[mapping] == baseline[mapping] and state[mapping]["2"] == 0 and state["ColorAdaptationMode"] == 2
-        ambiguous = state != baseline and (state[span] == baseline[span] or (deep_exit and not zero_mode))
+        lost_shift = deep_exit and not zero_mode and (not wake or state[mapping] == baseline[mapping])
+        ambiguous = state != baseline and (state[span] == baseline[span] or lost_shift)
         if ambiguous:
             yield f"pending-step-{number}", *run(state, automatic, "reject", "confirmation")
         command = explicit if ambiguous else automatic
         outcome = "idle" if state == baseline else "restore"
         text = "already restored" if state == baseline else "Restored and verified"
-        yield f"recover-step-{number}", *run(state, command, outcome, text)
+        yield f"recover-{wake or 'fade'}-step-{number}", *run(state, command, outcome, text)
 
     for path in steps:
         path.unlink()
+    if wake:
+        yield from wake_recovery(wake, snapshots, run)
+        yield from repeated_wake(wake, run, worker, directory)
+        yield from interrupted_tone_changes(wake, run, worker, directory)
+        replay.unlink()
+        return
     if suffix:
         replay.unlink()
         return
@@ -249,7 +263,128 @@ def replay_session(exe, suffix):
             yield name + command, *run(state, command, "reject", "conflict")
     yield "startup-conflict", *run(conflicts["manual-night"], None, "reject", "conflict")
     changed = dict(baseline, ColorAdaptationEnabled=False)
+    manual = deepcopy(baseline)
+    manual[target]["BlueLightReductionCCTTargetValue"] += 1
+    manual[target]["BlueLightReductionCCTTargetPeriod"] = 0.0
+    yield "manual-zero-inactive", *run(manual, automatic, "reject", "archive")
+    yield "manual-zero-preserved", *run(manual, explicit, "archive", "Kept current")
     yield "manual-inactive", *run(changed, automatic, "reject", "archive")
     yield "manual-preserved", *run(changed, explicit, "archive", "Kept current")
     yield "recovery-readback", *run(warm, explicit, "failed", "incomplete", fault="replay-failed")
     replay.unlink()
+
+
+def wake_recovery(kelvin, snapshots, run):
+    """Reuse the actual persisted wake intent, then vary one field at a time."""
+    night = "CBBlueReductionStatus"
+    target = "BlueLightReductionCCTTargetKey"
+    value = "BlueLightReductionCCTTargetValue"
+    mapping = "ColorAdaptationModeMapping"
+    active = next(s for s in reversed(snapshots) if s[night]["BlueReductionEnabled"])
+    prefix = f"wake-{kelvin}-"
+    journal = json.loads(active["journal"])
+    recorded = (active[target][value] == kelvin and active[target]["BlueLightReductionCCTTargetPeriod"] == 0
+                and journal.get("skymraSession", {}).get("wakeTarget") == kelvin)
+    yield prefix + "recorded", recorded, "Missing or mismatched wake target"
+    yield prefix + "diagnostic", *run(active, "--check", "ready", "override")
+    # An active wake can request exactly the saved idle target.
+    # It still needs a matching journal, range and live session.
+    same = dict(journal, temperature=kelvin, period=0, commit=False)
+    yield prefix + "same-target-check", *run(dict(active, journal=json.dumps(same).encode()), "--check", "ready", "override")
+    yield prefix + "restart", *run(active, None, "restore", "READY")
+    yield prefix + "explicit", *run(active, "--restore", "restore", "Restored and verified")
+    edited = {}
+    for name, field, key, change in [
+        ("other-target", target, value, kelvin + 1),
+        # Exactly representable as a Float, inside the ordinary fade tolerance.
+        ("near-target", target, value, kelvin + 1/128),
+        ("zero-factor", "BlueLightReductionFactor", "BlueLightReductionFactorValue", 0.0),
+        ("committed", target, "BlueLightReductionCCTTargetCommit", True),
+        ("timed", night, "BlueLightReductionAlgoOverride", 4),
+        ("timestamp", night, "BlueLightReductionAlgoOverrideTimestamp", 1),
+        ("schedule", night, "BlueReductionMode", 1),
+        ("custom-factor", "BlueLightReductionFactor", "BlueLightReductionFactorValue", 0.5),
+        ("inactive-mapping", mapping, "2", 0.125),
+        ("other-lab", "LabShift", "a", 9.125),
+    ]:
+        edited[name] = deepcopy(active)
+        edited[name][field][key] = change
+    edited["missing-override"] = deepcopy(active)
+    del edited["missing-override"][night]["BlueLightReductionAlgoOverride"]
+    edited["other-range"] = dict(active, BlueLightReductionCCTRange=[2500.0, 4000.0, 6500.0])
+    edited["manual-tone"] = dict(active, ColorAdaptationEnabled=not active["ColorAdaptationEnabled"])
+    # A previous build's bare baseline and an ordinary fade journal must
+    # never give permission to reset even a plausible uncommitted target.
+    legacy = dict(journal)
+    del legacy["skymraSession"]
+    edited["old-journal"] = dict(active, journal=json.dumps(legacy).encode())
+    edited["no-wake"] = dict(active, journal=json.dumps(dict(legacy, skymraSession={})).encode())
+    if kelvin >= 2600:
+        switched = deepcopy(active)
+        switched[mapping]["2"] = 0.0
+        switched["ColorAdaptationMode"] = 2
+        edited["other-mode"] = switched
+    for name, state in edited.items():
+        reason = "schedule" if name == "schedule" else "conflict"
+        yield prefix + name + "-check", *run(state, "--check", "blocked", reason)
+        for command in ("--recover-if-owned", "--restore"):
+            yield prefix + name + command, *run(state, command, "reject", "conflict")
+    for session in (None, {"wakeTarget": 6500}, {"wakeTarget": "3400"}, {"previousWakeTarget": 3000}):
+        broken = dict(active, journal=json.dumps(dict(legacy, skymraSession=session)).encode())
+        yield prefix + "malformed", *run(broken, "--restore", "reject", "Invalid display recovery")
+
+
+def repeated_wake(kelvin, run, worker, directory):
+    """Reuse an active session across two wake events, then a normal fade."""
+    prefix = f"repeat-{kelvin}-"
+    next_k = kelvin + 75
+    trace = worker("trace", commands=f"3400\nwake {kelvin}\nwake {next_k}\n{next_k+1}\n{next_k+2}\noff 77\n")
+    okay = trace.returncode == 0 and trace.stdout.splitlines()[:-1] == ["READY"] + ["OK"] * 5 + ["RESTORED 77"]
+    yield prefix + "trace", okay, trace.stdout + trace.stderr
+    if not okay:
+        return
+    paths = sorted(directory.glob("step-*.plist"), key=lambda f: int(f.stem.split("-")[1]))
+    states = [plistlib.loads(path.read_bytes()) for path in paths]
+    for path in paths:
+        path.unlink()
+    target = "BlueLightReductionCCTTargetKey"
+    value = "BlueLightReductionCCTTargetValue"
+    period = "BlueLightReductionCCTTargetPeriod"
+    first, second, resumed, retired = [next(s for s in states if s[target][value] == temp)
+                                       for temp in (kelvin, next_k, next_k+1, next_k+2)]
+    intent = json.loads(second["journal"])["skymraSession"]
+    yield prefix + "replace", (intent["wakeTarget"] == next_k and intent["previousWakeTarget"] == kelvin
+                                and second[target][period] == 0), str(intent)
+    for name, sample in (("first", first), ("second", second)):
+        yield prefix + name, *run(sample, "--recover-if-owned", "restore", "Restored and verified")
+    # Just before the new CCT setter the previous target is still live.
+    before = dict(second, **{target: first[target]})
+    yield prefix + "before-cct", *run(before, "--recover-if-owned", "restore", "Restored and verified")
+    yield prefix + "replaced", *run(dict(before, journal=resumed["journal"]), "--restore", "reject", "conflict")
+    yield prefix + "fade", (abs(resumed[target][period] - 4.8) < 0.0001 and abs(retired[target][period] - 4.8) < 0.0001
+                             and json.loads(retired["journal"])["skymraSession"] == {}), trace.stdout
+    stale = dict(second, journal=retired["journal"])
+    for command in ("--recover-if-owned", "--restore"):
+        yield prefix + "retired" + command, *run(stale, command, "reject", "conflict")
+
+
+def interrupted_tone_changes(kelvin, run, worker, directory):
+    """Stop after each tone write before replacing a wake target."""
+    prefix = f"tone-{kelvin}-"
+    changes = ["wake 3400", "wake 2030", "1901"] if kelvin < 2600 else ["wake 2100", "2100"]
+    for change in changes:
+        trace = worker("trace", commands=f"wake {kelvin}\n{change}\noff 71\n")
+        paths = sorted(directory.glob("step-*.plist"), key=lambda f: int(f.stem.split("-")[1]))
+        samples = [plistlib.loads(path.read_bytes()) for path in paths]
+        for path in paths:
+            path.unlink()
+        interrupted = [state for state in samples
+                       if "pendingTone" in json.loads(state["journal"])["skymraSession"]
+                       and state["BlueLightReductionCCTTargetKey"]["BlueLightReductionCCTTargetPeriod"] == 0]
+        okay = trace.returncode == 0 and len(interrupted) >= 2 and "RESTORED 71" in trace.stdout
+        yield prefix + change + "-trace", okay, trace.stdout + trace.stderr
+        for num, state in enumerate(interrupted):
+            yield prefix + change + str(num), *run(state, "--recover-if-owned", "restore", "Restored and verified")
+            foreign = deepcopy(state)
+            foreign["ColorAdaptationModeMapping"]["1"] = 0.125
+            yield prefix + change + str(num) + "-foreign", *run(foreign, "--restore", "reject", "conflict")
