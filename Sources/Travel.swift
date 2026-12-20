@@ -129,6 +129,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
             manager.requestLocation()
             schedule(after: 45)
         case .denied, .restricted:
+            requestedPermission = false
             clearLocation()
             needsPermission = access == .denied
             message =

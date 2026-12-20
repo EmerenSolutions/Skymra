@@ -45,7 +45,8 @@ final class CLLocationManager {
     func startMonitoringSignificantLocationChanges() { monitoring = true }
     func stopMonitoringSignificantLocationChanges() { monitoring = false }
     func stopUpdatingLocation() {}
-    func requestWhenInUseAuthorization() { preconditionFailure("Unexpected permission request") }
+    var onPrompt: () -> Void = { preconditionFailure("Unexpected permission request") }
+    func requestWhenInUseAuthorization() { onPrompt() }
     func requestLocation() { Self.requests += 1 }
 }
 
@@ -361,6 +362,40 @@ struct CycleTravelTests {
         )
     }
 
+    @MainActor static func checkPermissionReset() {
+        NSApp.isActive = true
+        defer { NSApp.isActive = false }
+        CLLocationManager.status = .notDetermined
+        let travel = Travel()
+        let manager = CLLocationManager.current!
+        let requests = CLLocationManager.requests
+        var prompts = 0
+        manager.onPrompt = { prompts += 1 }
+        travel.start()
+        travel.refresh()
+        check(prompts == 1, "Repeated an outstanding permission request")
+        for decision in [CLAuthorizationStatus.denied, .restricted] {
+            let before = prompts
+            CLLocationManager.status = decision
+            travel.locationManagerDidChangeAuthorization(manager)
+            check(travel.needsPermission == (decision == .denied))
+            NSApp.isActive = false
+            CLLocationManager.status = .notDetermined
+            travel.locationManagerDidChangeAuthorization(manager)
+            check(prompts == before && !travel.needsPermission, "Prompted while inactive")
+            NSApp.isActive = true
+            travel.requestPermissionIfNeeded()
+            travel.refresh()
+            check(prompts == before + 1, "Permission reset after \(decision) must allow exactly one new prompt")
+            check(CLLocationManager.requests == requests && !manager.monitoring)
+        }
+        CLLocationManager.status = .authorizedAlways
+        travel.locationManagerDidChangeAuthorization(manager)
+        check(CLLocationManager.requests == requests + 1 && manager.monitoring)
+        travel.stop()
+        print("PASS  Denied and restricted decisions allow a new prompt after a same-process privacy reset.")
+    }
+
     @MainActor static func checkPrivacy() async {
         let defaults = UserDefaults.standard
         let key = "lastSolarLocation"
@@ -455,5 +490,6 @@ struct CycleTravelTests {
         print("PASS  \(days.count) full days, \(total) five-second intervals, 720 deadlines per hourly fade.")
         checkTravel()
         await checkPrivacy()
+        checkPermissionReset()
     }
 }
