@@ -104,8 +104,11 @@ extension Baseline {
             return recognized ? .restore : .conflict
         }
         // Mode 2 is zeroed before enabling True Tone. Some baselines
-        // already contain a zero, so the mode can change by itself.
-        if mapping[2] == 0 && mapping[3] == saved.mapping[3] && (mode == 2 || mapping != saved.mapping) {
+        // already contain a zero, so the mode can change by itself. If
+        // both were already present, neither can explain a True Tone edit.
+        if mapping[2] == 0 && mapping[3] == saved.mapping[3]
+            && ((mode == 2 && mode != saved.mode) || mapping != saved.mapping)
+        {
             return .restore
         }
         if mapping != saved.mapping {
@@ -126,5 +129,93 @@ extension Baseline {
         let a = (lab["a"] ?? -4.5) * (1 - strength) + 10.2 * strength
         let b = (lab["b"] ?? 2.1) * (1 - strength) + 9 * strength
         return ["a": a, "b": b]
+    }
+}
+
+/// A running worker knows exactly what it requested, including the inactive
+/// mapping entry. Keep intermediate values only until the batch succeeds.
+/// An ignored or rejected setter can leave a mixture of those values, but
+/// a later manual change must never gain permission from an earlier batch.
+struct DisplayClaim {
+    private var stages: [Baseline] = []
+
+    var initiatedNightShift = false
+
+    mutating func begin(_ baseline: Baseline, active: Bool = false) {
+        stages = [baseline]
+        initiatedNightShift = active
+    }
+
+    mutating func record(_ change: (inout Baseline) -> Void) {
+        guard var next = stages.last else { return }
+        change(&next)
+        stages.append(next)
+    }
+
+    mutating func confirm() {
+        if let latest = stages.last { stages = [latest] }
+    }
+
+    /// Check every requested field, even when a forced correction keeps
+    /// the same temperature but changes the period or the inactive mapping.
+    func matchesRequest(_ live: Baseline.Snapshot) -> Bool {
+        guard let expected = stages.last else { return false }
+        let current = live.settings
+        return live.night.available && live.night.enabled && live.night.mode == 0
+            && current.range == expected.range && current.mode == expected.mode
+            && current.toneEnabled == expected.toneEnabled && current.matchesRequestTarget(expected)
+            && current.matchesRequestMapping(expected) && current.matchesRequestLab(expected)
+    }
+
+    /// Keep the original journal unmodified. An empty marker prevents
+    /// relaunch from silently treating an observed conflict as a crash.
+    func check(_ live: Baseline.Snapshot, saved: Baseline) throws {
+        guard permits(live, saved: saved) else {
+            if !Engine.disputed { try Data().write(to: Engine.conflict, options: .atomic) }
+            throw DisplayIssue(RecoveryPlan.conflict.explanation)
+        }
+    }
+
+    /// CoreBrightness has no atomic compare-and-set. Recheck after each
+    /// explicit settling delay before proceeding with the next batch.
+    @discardableResult
+    func settle(_ delay: UInt32, _ cb: Brightness, saved: Baseline) throws -> Baseline.Snapshot {
+        DisplayPlatform.settle(delay)
+        let current = try Baseline.read(cb, requireWhite: false)
+        try check(current, saved: saved)
+        return current
+    }
+
+    private func permits(_ live: Baseline.Snapshot, saved: Baseline) -> Bool {
+        let current = live.settings
+        guard live.night.available, live.night.mode == 0,
+            initiatedNightShift || (!live.night.enabled && live.factor == 0),
+            live.factor == 0 || live.factor == 1, current.fade == saved.fade || current.fade == -1
+        else { return false }
+        // On wake macOS can drop Lab back to the baseline. Only this
+        // specific reset is safe to repair during the next deep step.
+        return stages.contains { $0.range == current.range }
+            && stages.contains { $0.matchesRequestTarget(current) }
+            && stages.contains { $0.mode == current.mode }
+            && stages.contains { $0.matchesRequestMapping(current) }
+            && stages.contains { $0.toneEnabled == current.toneEnabled }
+            && (current.lab == saved.lab || stages.contains { $0.matchesRequestLab(current) })
+    }
+}
+
+/// Apply the same floating-point tolerances at acknowledgement and cleanup.
+/// Verification of the final saved baseline still requires exact equality.
+extension Baseline {
+    func matchesRequestTarget(_ other: Baseline) -> Bool {
+        abs(temperature - other.temperature) < 0.02 && period == other.period && commit == other.commit
+    }
+
+    fileprivate func matchesRequestMapping(_ other: Baseline) -> Bool {
+        mapping.count == other.mapping.count
+            && mapping.allSatisfy { abs((other.mapping[$0.key] ?? .infinity) - $0.value) < 0.0001 }
+    }
+
+    fileprivate func matchesRequestLab(_ other: Baseline) -> Bool {
+        lab.count == other.lab.count && lab.allSatisfy { abs((other.lab[$0.key] ?? .infinity) - $0.value) < 0.001 }
     }
 }

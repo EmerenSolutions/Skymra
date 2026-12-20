@@ -116,15 +116,15 @@ final class Brightness {
 /// Display settings saved atomically before Skymra takes control. This is also
 /// the on-disk recovery format, so changes must preserve existing journals.
 struct Baseline: Codable, Equatable {
-    let range: [Float]
-    let mode: Int
-    let mapping: [Int: Float]
-    let lab: [String: Float]
-    let toneEnabled: Bool
-    let temperature: Float
-    let period: Float
-    let commit: Bool
-    let fade: Float
+    var range: [Float]
+    var mode: Int
+    var mapping: [Int: Float]
+    var lab: [String: Float]
+    var toneEnabled: Bool
+    var temperature: Float
+    var period: Float
+    var commit: Bool
+    var fade: Float
 
     /// Checks that settings are safe to write back, whether read from macOS
     /// or decoded from a recovery journal.
@@ -149,7 +149,7 @@ struct Baseline: Codable, Equatable {
 
     /// Reads and validates the display schema even during an active override.
     /// Use `capture` to require an idle display before starting a session.
-    static func read(_ cb: Brightness) throws -> Snapshot {
+    static func read(_ cb: Brightness, requireWhite: Bool = true) throws -> Snapshot {
         guard let night = cb.nightStatus else { throw DisplayIssue("Cannot read Night Shift status.") }
         guard let range = cb.get(Brightness.range) as? [Float],
             let target = cb.get(Brightness.target) as? [String: Any],
@@ -167,7 +167,7 @@ struct Baseline: Codable, Equatable {
             let lab = cb.get("LabShift") as? [String: Float],
             let toneEnabled = cb.toneOn
         else { throw DisplayIssue("Cannot read True Tone settings.") }
-        guard cb.white != nil else { throw DisplayIssue("Cannot read the display white point.") }
+        guard !requireWhite || cb.white != nil else { throw DisplayIssue("Cannot read the display white point.") }
         let snapshot = Baseline(
             range: range, mode: mode, mapping: mapping, lab: lab,
             toneEnabled: toneEnabled, temperature: temperature,
@@ -183,8 +183,6 @@ struct Baseline: Codable, Equatable {
         guard verifying || state.night.available else {
             throw DisplayIssue("Night Shift unavailable in the current display preset.")
         }
-        // A schedule enabled while Skymra was active belongs to the user.
-        // It blocks a new session but must not prevent restoration of ours.
         guard !state.night.enabled, state.factor == 0,
             verifying || state.night.mode == 0
         else {
@@ -193,31 +191,58 @@ struct Baseline: Codable, Equatable {
         return state.settings
     }
 
-    func restoreMapping(_ cb: Brightness) throws {
-        if cb.get(Brightness.mapping) as? [Int: Float] != mapping {
+    func restoreMapping(_ cb: Brightness, claim: inout DisplayClaim) throws {
+        guard let map = cb.get(Brightness.mapping) as? [Int: Float],
+            var selected = cb.get("ColorAdaptationMode") as? Int
+        else {
+            throw DisplayIssue("Cannot read True Tone settings.")
+        }
+        if map != mapping {
             // A mapping change takes effect when the selected mode changes.
-            if cb.get("ColorAdaptationMode") as? Int == mode, mode == 2 || mode == 3 {
-                try cb.setMode(mode == 2 ? 3 : 2, 0.1)
-                DisplayPlatform.settle(120000)
+            if selected == mode, mode == 2 || mode == 3 {
+                let alternate = mode == 2 ? 3 : 2
+                claim.record { $0.mode = alternate }
+                try cb.setMode(alternate, 0.1)
+                selected = try claim.settle(120000, cb, saved: self).settings.mode
             }
+            claim.record { $0.mapping = mapping }
             try cb.put(Brightness.mapping, mapping as NSDictionary)
         }
-        if cb.get("ColorAdaptationMode") as? Int != mode { try cb.setMode(mode, 0.2); DisplayPlatform.settle(250000) }
+        if selected != mode {
+            claim.record { $0.mode = mode }
+            try cb.setMode(mode, 0.2)
+            try claim.settle(250000, cb, saved: self)
+        }
     }
 
-    /// During crash recovery, touch only the settings still outstanding.
-    /// A failed pass must not overwrite newly conflicting settings on retry.
-    func reinstate(_ cb: Brightness, recovering live: Snapshot? = nil) throws {
+    /// Check the exact live claim between restore stages. An ignored setter
+    /// can be retried once, but no failed ownership check may be swallowed.
+    func reinstate(_ cb: Brightness, recovering live: Snapshot, claim: inout DisplayClaim) throws {
         var pending = live
         for _ in 0..<2 {
-            if cb.nightOn != false { try? cb.enabled(cb.blue, false); DisplayPlatform.settle(160000) }
-            if cb.get("LabShift") as? [String: Float] != lab { try? cb.put("LabShift", lab as NSDictionary) }
-            try? restoreMapping(cb)
-            if cb.toneOn != toneEnabled { try? cb.enabled(cb.tone, toneEnabled); DisplayPlatform.settle(180000) }
-            if pending?.settings.range != range {
+            if pending.night.enabled {
+                try? cb.enabled(cb.blue, false)
+                pending = try claim.settle(160000, cb, saved: self)
+                if !pending.night.enabled && pending.factor == 0 { claim.initiatedNightShift = false }
+            }
+            if pending.settings.lab != lab {
+                claim.record { $0.lab = lab }
+                try? cb.put("LabShift", lab as NSDictionary)
+            }
+            try restoreMapping(cb, claim: &claim)
+            if pending.settings.toneEnabled != toneEnabled {
+                claim.record { $0.toneEnabled = toneEnabled }
+                try? cb.enabled(cb.tone, toneEnabled)
+                pending = try claim.settle(180000, cb, saved: self)
+            }
+            if pending.settings.range != range {
+                claim.record { $0.range = range }
                 try? cb.put(Brightness.range, range as NSArray)
             }
-            if pending?.settings.matchesTarget(self) != true {
+            if !pending.settings.matchesTarget(self) {
+                claim.record {
+                    $0.temperature = temperature; $0.period = period; $0.commit = commit
+                }
                 try? cb.put(
                     Brightness.target,
                     [
@@ -226,7 +251,7 @@ struct Baseline: Codable, Equatable {
                         "BlueLightReductionCCTTargetCommit": commit,
                     ] as NSDictionary)
             }
-            if pending?.night.enabled != false || pending?.factor != 0 || pending?.settings.fade != fade {
+            if pending.night.enabled || pending.factor != 0 || pending.settings.fade != fade {
                 try? cb.put(
                     Brightness.factor,
                     [
@@ -235,16 +260,9 @@ struct Baseline: Codable, Equatable {
                     ] as NSDictionary)
             }
             DisplayPlatform.settle(250000)
-            if live != nil {
-                let current = try Baseline.read(cb)
-                switch RecoveryPlan.plan(saved: self, live: current) {
-                case .verified: return
-                case .restore, .confirm: pending = current
-                case .conflict, .superseded: throw DisplayIssue(RecoveryPlan.conflict.explanation)
-                }
-            } else if let state = try? Baseline.capture(cb, verifying: true), state == self {
-                return
-            }
+            pending = try Baseline.read(cb)
+            if !pending.night.enabled, pending.factor == 0, pending.settings == self { return }
+            try claim.check(pending, saved: self)
         }
         throw DisplayIssue("Restoration incomplete. Check Displays and retry recovery.")
     }
