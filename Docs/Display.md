@@ -24,12 +24,14 @@ On the first run and whenever the macOS build changes, Skymra checks one normal 
 
 The check stays pending while Skymra is off or waiting for the first complete cycle. A failed verification shows a warning in the menu bar and triggers recovery. After success, Skymra saves only the macOS build number in `~/Library/Application Support/Skymra/VerifiedOSBuild`. The usual safety checks still run on every launch. New major versions beyond macOS 27 require compatibility testing and an app update.
 
-Both commands below show the build verification status. The read-only check can pass while the first live cycle is still pending.
+These examples assume a ZIP installation in `/Applications`. For an installation from source, substitute `~/Applications`.
+
+Both diagnostic commands below show the build verification status. The read-only check can pass while the first live cycle is still pending.
 
 To check compatibility after a macOS update, run this command with Skymra on or off. It reads the live display configuration without starting a controller, writing to the display or changing the recovery file.
 
 ```sh
-"$HOME/Applications/Skymra.app/Contents/MacOS/Skymra" --check
+/Applications/Skymra.app/Contents/MacOS/Skymra --check
 ```
 
 Exit code 0 means the read-only checks passed. Code 1 means the interface, settings or recovery file could not be validated. Code 2 means the display is unavailable, another schedule is active or recovery needs attention. A passing result cannot prove that macOS will honor a future write or that the panel emits the requested color. Skymra checks the stored targets after actual writes. A failed command stops queued warmth changes until you retry or re-enable Skymra.
@@ -37,13 +39,13 @@ Exit code 0 means the read-only checks passed. Code 1 means the interface, setti
 Check status without changing the screen.
 
 ```sh
-"$HOME/Applications/Skymra.app/Contents/MacOS/Skymra" --status
+/Applications/Skymra.app/Contents/MacOS/Skymra --status
 ```
 
 If warmth remains after quitting, retry recovery with Skymra closed.
 
 ```sh
-"$HOME/Applications/Skymra.app/Contents/MacOS/Skymra" --restore
+/Applications/Skymra.app/Contents/MacOS/Skymra --restore
 ```
 
 If that fails, check Night Shift and True Tone in System Settings > Displays. Avoid running multiple color controllers at once.
