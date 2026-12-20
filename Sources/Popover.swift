@@ -1,0 +1,270 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class PanelModel: ObservableObject {
+    @Published var enabled = true
+    @Published var login = true
+    @Published var settingsVisible = false
+    @Published var evening = 3400
+    @Published var night = 1900
+    @Published var place = "Locating…"
+    @Published var kelvin: Double?
+    @Published var phase: SolarPhase = .daylight
+    @Published var next = ""
+    @Published var sunrise: Date?
+    @Published var sunset: Date?
+    @Published var message = ""
+    @Published var actionTitle = ""
+    var action: () -> Void = {}
+}
+
+private func clockTime(_ date: Date) -> String {
+    let time = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: date)
+    return String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0)
+}
+
+@MainActor
+struct SkymraPopover: View {
+    @ObservedObject var model: PanelModel
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var reading: some View {
+        Group {
+            if model.enabled, let k = model.kelvin, k.isFinite {
+                let digits = String(Int((k / 10).rounded()) * 10)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(digits)
+                        .monospacedDigit()
+                        .tracking(-1)
+                    Text("K")
+                        .font(.system(size: 21))
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Target \(digits) kelvin")
+            } else {
+                Text(model.enabled ? "Neutral" : "Off")
+            }
+        }
+        .font(.system(size: 37, weight: .regular))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.settingsVisible {
+                settings
+            } else {
+                hero
+                overview
+            }
+        }
+        .font(.system(size: 13))
+        .frame(width: 336)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var hero: some View {
+        ArchipelagoScene(phase: model.phase, enabled: model.enabled)
+            .equatable()
+            .frame(width: 336, height: 175)
+            .clipped()
+            .accessibilityHidden(true)
+            .overlay {
+                LinearGradient(colors: [.black.opacity(contrast == .increased ? 0.54 : 0.16), .clear],
+                               startPoint: .leading, endPoint: UnitPoint(x: 0.67, y: 0.5))
+            }
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "location.fill")
+                            .font(.system(size: 11))
+                            .accessibilityHidden(true)
+                        Text(model.place)
+                            .help(model.place)
+                        if model.enabled && (!model.next.isEmpty || model.kelvin != nil) {
+                            Text("·").accessibilityHidden(true)
+                            Text(model.phase.rawValue)
+                                .fixedSize()
+                        }
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: 182, alignment: .leading)
+                    reading
+                }
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
+                .padding(.leading, 17)
+                .padding(.top, 17)
+            }
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Skymra").font(.system(size: 14, weight: .semibold))
+                    if !model.enabled || !model.next.isEmpty {
+                        Text(model.enabled ? model.next : "Standard colors")
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+                Toggle("Skymra", isOn: $model.enabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .help("Turn automatic warmth on or off")
+            }
+            .padding(.top, 14)
+            .padding(.bottom, 13)
+            feedback
+            Divider()
+            HStack(spacing: 17) {
+                if let sunrise = model.sunrise {
+                    solarTime("Sunrise", date: sunrise, symbol: "sunrise")
+                }
+                if let sunset = model.sunset {
+                    solarTime("Sunset", date: sunset, symbol: "sunset")
+                }
+                Spacer(minLength: 0)
+                Button {
+                    model.settingsVisible = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 16))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(PanelButton())
+                .keyboardShortcut(",", modifiers: .command)
+                .accessibilityLabel("Settings")
+                .help("Settings")
+                .padding(.trailing, -5)
+            }
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 43)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func solarTime(_ name: String, date: Date, symbol: String) -> some View {
+        let time = clockTime(date)
+        return HStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 14))
+            Text(time).font(.system(size: 12)).monospacedDigit()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(time)
+        .help("\(name) at \(time)")
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if !model.message.isEmpty || !model.actionTitle.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                if !model.message.isEmpty {
+                    Text(model.message)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !model.actionTitle.isEmpty {
+                    Button(model.actionTitle, action: model.action).buttonStyle(.link)
+                }
+            }
+            .padding(.bottom, 13)
+        }
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button {
+                    model.settingsVisible = false
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left")
+                        Text("Skymra")
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 26)
+                }
+                .foregroundStyle(Color.accentColor)
+                .buttonStyle(PanelButton())
+                .padding(.leading, -6)
+                .accessibilityLabel("Back to Skymra")
+                .keyboardShortcut(.cancelAction)
+                Spacer()
+                Text("Settings")
+                    .font(.system(size: 14, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            VStack(spacing: 16) {
+                temperature("Evening", value: $model.evening, limits: 3000...5000)
+                temperature("Night", value: $model.night, limits: 1900...3000)
+            }
+            .padding(.vertical, 16)
+            Divider()
+            HStack {
+                Text("Open at login")
+                Spacer()
+                Toggle("Open at login", isOn: $model.login)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            .frame(minHeight: 46)
+            feedback
+            Divider()
+            Button {
+                NSApp.terminate(nil)
+            } label: {
+                HStack {
+                    Text("Quit Skymra")
+                    Spacer()
+                    Text("⌘Q").foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                .padding(.horizontal, 5)
+                .frame(minHeight: 29)
+            }
+            .buttonStyle(PanelButton())
+            .padding(.horizontal, -5)
+            .padding(.top, 6)
+            .keyboardShortcut("q", modifiers: .command)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 13)
+        .padding(.bottom, 9)
+    }
+
+    private func temperature(_ label: String, value: Binding<Int>, limits: ClosedRange<Double>) -> some View {
+        VStack(spacing: 7) {
+            HStack {
+                Text(label)
+                Spacer()
+                Text("\(value.wrappedValue.formatted(.number.grouping(.never))) K")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityHidden(true)
+            Slider(value: Binding(get: { Double(value.wrappedValue) },
+                                  set: { value.wrappedValue = Int($0.rounded()) }),
+                   in: limits, step: 100)
+                .accessibilityLabel("\(label) temperature")
+                .accessibilityValue("\(value.wrappedValue) kelvin")
+        }
+    }
+}
+
+private struct PanelButton: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .background(.primary.opacity(configuration.isPressed ? 0.13 : hovering ? 0.07 : 0),
+                        in: RoundedRectangle(cornerRadius: 7))
+            .onHover { hovering = $0 }
+    }
+}

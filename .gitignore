@@ -1,0 +1,31 @@
+# Local builds and signing material
+/build-number.txt
+/Releases/
+.build/
+DerivedData/
+*.app/
+*.dSYM/
+*.dmg
+*.zip
+*.pkg
+*.p12
+*.pfx
+*.cer
+*.pem
+*.key
+*.p8
+*.provisionprofile
+*.mobileprovision
+xcuserdata/
+
+# Recovery data, diagnostics and local notes
+Display.json
+Control.lock
+VerifiedOSBuild
+Audit-*/
+*.log
+*.local.*
+.env
+.env.*
+__pycache__/
+.DS_Store

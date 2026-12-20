@@ -1,0 +1,194 @@
+// Compiled only against the isolated source copies made by run.py.
+import Foundation
+
+enum Fixture {
+    static let fault = CommandLine.arguments[1]
+    static let version = OperatingSystemVersion(
+        majorVersion: fault == "old" ? 26 : (fault == "new" ? 28 : 27), minorVersion: 3, patchVersion: 0
+    )
+    static func load() -> Bool { fault != "framework" }
+    static func night(_ enabled: Bool, mode: Int = 0, available: Bool = true) -> [String:Any] {
+        ["BlueReductionEnabled": enabled, "BlueReductionMode": mode, "BlueReductionAvailable": available]
+    }
+
+    // Only the three local NSObject subclasses can ever reach dynamic dispatch.
+    static let clients: [String: NSObject.Type] = [
+        "CBBlueLightClient": MockNight.self, "CBTrueToneClient": MockTone.self,
+        "BrightnessSystemClient": MockProperties.self
+    ]
+    static func resolve(_ name: String) -> AnyClass? {
+        fault == "missing-" + name ? nil : clients[name]
+    }
+    static func method(_ cls: NSObject.Type, _ name: String) -> Method? {
+        guard let client = clients.first(where: { $0.value == cls }) else { fatalError("Unknown client") }
+        let operation = client.key + "." + name
+        if fault == "missing-" + operation { return nil }
+        let selector = fault == "changed-" + operation ? "description" : name
+        return class_getInstanceMethod(cls, NSSelectorFromString(selector))
+    }
+
+    static let original: [String: Any] = {
+        var values: [String: Any] = [
+            "CBBlueReductionStatus": night(false),
+            Brightness.range: [Float(2700), 4100, 6500],
+            Brightness.mapping: [1: Float(0), 2: 0.4, 3: 0.8],
+            "ColorAdaptationMode": 1,
+            "ColorAdaptationEnabled": true,
+            "LabShift": ["a": Float(-4.5), "b": 2.1],
+            Brightness.target: ["BlueLightReductionCCTTargetValue": Float(2700),
+                                "BlueLightReductionCCTTargetPeriod": Float(-1),
+                                "BlueLightReductionCCTTargetCommit": false] as [String: Any],
+            Brightness.factor: ["BlueLightReductionFactorValue": Float(0),
+                                "BlueLightReductionFactorFadePeriod": Float(0)],
+            "ColorRamp": ["ColorRampWhitePointTarget": [0.46, 0.41]]
+        ]
+        if fault.hasPrefix("absent-") { values.removeValue(forKey: String(fault.dropFirst(7))) }
+        switch fault {
+        case "scheduled": values["CBBlueReductionStatus"] = night(false, mode: 1)
+        case "unavailable": values["CBBlueReductionStatus"] = night(false, available: false)
+        case "invalid-flag": values["ColorAdaptationEnabled"] = 2
+        case "reversed": values[Brightness.range] = [Float(6500),4100,2700]
+        case "bad-lab": values["LabShift"] = ["a": Float.nan, "b": 0]
+        case "bad-factor": values[Brightness.factor] = ["BlueLightReductionFactorValue": Float(2),
+                                                      "BlueLightReductionFactorFadePeriod": Float(0)]
+        case "bad-target":
+            var target = values[Brightness.target] as! [String:Any]
+            target["BlueLightReductionCCTTargetValue"] = Float.infinity
+            values[Brightness.target] = target
+        case "active", "foreign":
+            values["CBBlueReductionStatus"] = night(true)
+            values[Brightness.range] = Engine.span
+            values[Brightness.factor] = ["BlueLightReductionFactorValue": Float(1),
+                                        "BlueLightReductionFactorFadePeriod": Float(-1)]
+        case "bad-range": values[Brightness.range] = [Float(2700), 6500]
+        case "bad-mapping": values[Brightness.mapping] = [1: Float(0), 2: 0.4]
+        case "bad-white": values["ColorRamp"] = ["ColorRampWhitePointTarget": [0.9, 0.9]]
+        default: break
+        }
+        return values
+    }()
+
+    static var values = original
+    static var writes = 0
+    static var injected = false
+    static var fallback = false
+    static var restoreReads = 0
+    static var journalExists: Bool { FileManager.default.fileExists(atPath: Engine.journal.path) }
+    static var nightOn: Bool {
+        (values["CBBlueReductionStatus"] as? [String:Any])?["BlueReductionEnabled"] as? Bool == true
+    }
+
+    static func read(_ key: String) -> AnyObject? {
+        // The extra post-update snapshots read strength while active and a
+        // second time after the ordinary restore verification has passed.
+        if key == Brightness.factor {
+            if fault == "update-apply", nightOn, !injected {
+                injected = true
+                return nil
+            }
+            if fault == "update-restore", !nightOn, writes > 0 {
+                restoreReads += 1
+                if restoreReads == 2 { injected = true; return nil }
+            }
+        }
+        // The baseline and subsequent recovery reads stay valid. Inject only
+        // while deep mode is active, after the target has been set.
+        if key == "ColorRamp", nightOn,
+           let target = values[Brightness.target] as? [String:Any],
+           target["BlueLightReductionCCTTargetValue"] as? Float == 2100 {
+            if fault == "lost-white" { injected = true; return nil }
+            if fault == "excess-white" {
+                injected = true
+                return ["ColorRampWhitePointTarget": [0.56, 0.39]] as NSDictionary
+            }
+        }
+        return values[key] as AnyObject?
+    }
+
+    static func write(_ key: String, _ value: Any) -> Bool {
+        precondition(journalExists, "Attempted a write before creating the test journal")
+        writes += 1
+        if !injected, fault == "exit-" + key, nightOn,
+           let target = values[Brightness.target] as? [String:Any],
+           target["BlueLightReductionCCTTargetValue"] as? Float == 2100 {
+            injected = true
+            return true
+        }
+        if !injected && fault == "reject-" + key {
+            injected = true
+            return false
+        }
+        if fault == "ignore-" + key {
+            injected = true
+            return true
+        }
+        // The initial neutral target may work even when a later target is ignored.
+        if ["ignore-evening", "queued"].contains(fault), key == Brightness.target,
+           let settings = value as? [String:Any],
+           settings["BlueLightReductionCCTTargetValue"] as? Float == 3400 {
+            injected = true
+            return true
+        }
+        if fault == "queued", key == Brightness.target,
+           let settings = value as? [String:Any],
+           let k = settings["BlueLightReductionCCTTargetValue"] as? Float {
+            precondition(k != 3100 && k != 3150, "Applied a queued command after ERROR")
+        }
+        if fault == "cannot-restore", key == Brightness.range, value as? [Float] == original[key] as? [Float] {
+            injected = true
+            return false
+        }
+        values[key] = value
+        // Distinguish a live 2700 K fallback from the original 2700 K target
+        // written later during recovery, after Night Shift has been disabled.
+        if fault == "excess-white", injected, nightOn, key == Brightness.target,
+           let target = value as? [String:Any],
+           target["BlueLightReductionCCTTargetValue"] as? Float == 2700 {
+            fallback = values["ColorAdaptationEnabled"] as? Bool == false
+                && values["ColorAdaptationMode"] as? Int == original["ColorAdaptationMode"] as? Int
+                && values[Brightness.mapping] as? [Int:Float] == original[Brightness.mapping] as? [Int:Float]
+                && values["LabShift"] as? [String:Float] == original["LabShift"] as? [String:Float]
+        }
+        return true
+    }
+}
+
+final class MockProperties: NSObject {
+    @objc(copyPropertyForKey:) func copyProperty(forKey key: NSString) -> AnyObject? {
+        Fixture.read(key as String)
+    }
+    @objc(setProperty:forKey:) func put(_ value: AnyObject, forKey key: NSString) -> Bool {
+        Fixture.write(key as String, value)
+    }
+}
+
+final class MockNight: NSObject {
+    @objc(setEnabled:) func enable(_ on: Bool) -> Bool {
+        Fixture.write("CBBlueReductionStatus", Fixture.night(on))
+    }
+}
+
+final class MockTone: NSObject {
+    @objc(setEnabled:) func enable(_ on: Bool) -> Bool { Fixture.write("ColorAdaptationEnabled", on) }
+    @objc(setMode:withPeriod:) func change(_ mode: UInt, _ seconds: Float) -> Bool {
+        Fixture.write("ColorAdaptationMode", Int(mode))
+    }
+}
+
+@main
+struct Compatibility {
+    static func main() {
+        // This fixture cannot compile against the unmodified production sources.
+        precondition(Engine.home == Brightness.offlineDirectory)
+        if CommandLine.arguments.contains("--check") {
+            let result = Engine.checkCompatibility(builtIn: Fixture.fault != "mirrored")
+            print("CHECK", Fixture.writes, result.message)
+            exit(result.code)
+        }
+        let result = Engine.run(recoveryOnly: false)
+        let restored = NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original)
+        if Fixture.fault == "excess-white" { print("FALLBACK", Fixture.fallback) }
+        print("TEST", Fixture.writes, Fixture.injected, Fixture.journalExists, restored)
+        exit(result)
+    }
+}

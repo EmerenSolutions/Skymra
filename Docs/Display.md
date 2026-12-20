@@ -1,0 +1,47 @@
+# How Skymra controls the display
+
+## Solar timing
+
+The scheduler uses [USNO solar coordinates](https://aa.usno.navy.mil/faq/sun_approx) and the standard -0.8333 degree sunrise horizon. It computes crossings in UTC. The clock labels use the Mac's time zone. Short days and nights compress the fades. Continuous polar day stays neutral and polar night uses the night target when no nearby sunrise or sunset is available.
+
+During fades Skymra samples a smooth curve in reciprocal kelvin about every five seconds. CoreBrightness interpolates ordinary steps over 4.8 seconds. The app uses slower checks during steady periods, with a separate white point check about every two seconds during deep warmth. No screen overlays, frame rendering or gamma table modifications are required.
+
+The Archipelago landscape follows four phases of the same solar schedule. Dawn starts with the morning fade, daylight begins at neutral, evening starts with the sunset fade and night begins at the night target. Each phase has its own sky, reflections and window lights. The sun and moon are illustrative. The build renders the [shoreline](../Tools/Archipelago.svg), [palettes and paper texture](../Tools/Landscapes.swift) into static Retina images, including muted Off states. The popover uses the current phase without a separate timer.
+
+## Display and recovery
+
+Skymra uses undocumented CoreBrightness interfaces. A macOS update may make it incompatible. Each time the display helper starts, it checks the supported macOS major version, framework, method signatures, live property formats and any saved recovery settings before writing to the display. If a check fails, the menu shows the reason and offers Retry. The app waits for an active, unmirrored built-in screen. Settings are system-wide and may affect other compatible displays.
+
+While active it controls Night Shift and temporarily overrides True Tone. Below 2600 K it also adjusts the True Tone mapping and Lab shift. The 1900 K target is an approximation based on the software white point. Room lighting and the panel can affect the result. Large jumps approach deep warmth in smaller steps as the display nears the limit. The readout shows the requested settings while the display settles. If macOS ignores a setting, Skymra stops adjusting the display and attempts to restore the previous settings. Excessive warmth triggers a correction and can limit the target to 2700 K. Physical output requires a colorimeter to verify.
+
+A separate process saves the original settings in `~/Library/Application Support/Skymra/Display.json` before making changes. It restores them when switched off, during daylight, on sleep notification, on quit or when the main process exits unexpectedly. After an interrupted restore, the next launch retries. Leave the file in place while recovery is pending.
+
+## After a macOS update
+
+On the first run and whenever the macOS build changes, Skymra checks one normal warmth and restore cycle. It reads back the recovery file before changing the display, inspects the active settings after applying warmth, then checks the original settings a second time after restoration. It waits for the normal schedule or switch to do this. There is no test flash, added timer or success notification.
+
+The check stays pending while Skymra is off or waiting for the first complete cycle. A failed verification shows a warning in the menu bar and triggers recovery. After success, Skymra saves only the macOS build number in `~/Library/Application Support/Skymra/VerifiedOSBuild`. The usual safety checks still run on every launch. New major versions beyond macOS 27 require compatibility testing and an app update.
+
+Both commands below show the build verification status. The read-only check can pass while the first live cycle is still pending.
+
+To check compatibility after a macOS update, run this command with Skymra on or off. It reads the live display configuration without starting a controller, writing to the display or changing the recovery file.
+
+```sh
+"$HOME/Applications/Skymra.app/Contents/MacOS/Skymra" --check
+```
+
+Exit code 0 means the read-only checks passed. Code 1 means the interface, settings or recovery file could not be validated. Code 2 means the display is unavailable, another schedule is active or recovery needs attention. A passing result cannot prove that macOS will honor a future write or that the panel emits the requested color. Skymra checks the stored targets after actual writes. A failed command stops queued warmth changes until you retry or re-enable Skymra.
+
+Check status without changing the screen.
+
+```sh
+"$HOME/Applications/Skymra.app/Contents/MacOS/Skymra" --status
+```
+
+If warmth remains after quitting, retry recovery with Skymra closed.
+
+```sh
+"$HOME/Applications/Skymra.app/Contents/MacOS/Skymra" --restore
+```
+
+If that fails, check Night Shift and True Tone in System Settings > Displays. Avoid running multiple color controllers at once.

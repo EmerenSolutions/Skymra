@@ -1,0 +1,205 @@
+import Foundation
+import CoreGraphics
+
+struct DisplayIssue: Error, CustomStringConvertible {
+    let description: String
+    init(_ text: String) { description = text }
+}
+
+// Keep private ABI details here. Fail closed if a selector or its signature changes.
+final class Brightness {
+    let blue: NSObject, tone: NSObject, service: NSObject
+    static let target = "BlueLightReductionCCTTargetKey"
+    static let factor = "BlueLightReductionFactor"
+    static let range = "BlueLightReductionCCTRange"
+    static let mapping = "ColorAdaptationModeMapping"
+
+    init() throws {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        guard v.majorVersion == 27,
+              dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY) != nil
+        else { throw DisplayIssue("Skymra requires a compatible macOS 27 CoreBrightness framework.") }
+        func client(_ name: String, _ methods: [String:String]) throws -> NSObject {
+            guard let cls = NSClassFromString(name) as? NSObject.Type else { throw DisplayIssue("Missing " + name) }
+            for (method, signature) in methods {
+                guard let m = class_getInstanceMethod(cls, NSSelectorFromString(method)),
+                      let t = method_getTypeEncoding(m), String(cString: t) == signature
+                else { throw DisplayIssue("Unsupported CoreBrightness interface \(name).\(method) Display control suspended.") }
+            }
+            return cls.init()
+        }
+        blue = try client("CBBlueLightClient", ["setEnabled:":"B20@0:8B16"])
+        tone = try client("CBTrueToneClient", ["setEnabled:":"B20@0:8B16","setMode:withPeriod:":"B28@0:8Q16f24"])
+        service = try client("BrightnessSystemClient", ["copyPropertyForKey:":"@24@0:8@16", "setProperty:forKey:":"B32@0:8@16@24"])
+    }
+
+    func get(_ key: String) -> AnyObject? {
+        let s = NSSelectorFromString("copyPropertyForKey:")
+        typealias Fn = @convention(c) (AnyObject,Selector,NSString) -> Unmanaged<AnyObject>?
+        return unsafeBitCast(service.method(for: s), to: Fn.self)(service,s,key as NSString)?.takeRetainedValue()
+    }
+
+    func put(_ key: String, _ value: AnyObject) throws {
+        let s = NSSelectorFromString("setProperty:forKey:")
+        typealias Fn = @convention(c) (AnyObject,Selector,AnyObject,NSString) -> Bool
+        guard unsafeBitCast(service.method(for:s),to:Fn.self)(service,s,value,key as NSString) else {
+            throw DisplayIssue("macOS rejected " + key)
+        }
+    }
+
+    func enabled(_ client: NSObject, _ desired: Bool) throws {
+        let s = NSSelectorFromString("setEnabled:")
+        typealias Fn = @convention(c) (AnyObject,Selector,Bool) -> Bool
+        guard unsafeBitCast(client.method(for:s),to:Fn.self)(client,s,desired) else {
+            throw DisplayIssue("macOS could not switch the display mode.")
+        }
+    }
+
+    func setMode(_ mode: Int, _ seconds: Float) throws {
+        let s = NSSelectorFromString("setMode:withPeriod:")
+        typealias Fn = @convention(c) (AnyObject,Selector,UInt,Float) -> Bool
+        guard mode >= 0, unsafeBitCast(tone.method(for:s),to:Fn.self)(tone,s,UInt(mode),seconds)
+        else { throw DisplayIssue("True Tone mode unavailable.") }
+    }
+
+    func setCCT(_ temp: Float, over seconds: Float) throws {
+        try put(Self.target, ["BlueLightReductionCCTTargetValue":temp,
+                              "BlueLightReductionCCTTargetPeriod":seconds,
+                              "BlueLightReductionCCTTargetCommit":false] as NSDictionary)
+    }
+
+    struct NightStatus {
+        let enabled: Bool
+        let mode: Int
+        let available: Bool
+    }
+
+    // Sample all three values in a single trip to CoreBrightness. A changed
+    // enum or malformed flag must not be interpreted as a valid toggle.
+    static func flag(_ value: Any?) -> Bool? {
+        guard let n = value as? NSNumber, n == 0 || n == 1 else { return nil }
+        return n.boolValue
+    }
+    var nightStatus: NightStatus? {
+        guard let status = get("CBBlueReductionStatus") as? [String:Any],
+              let on = Self.flag(status["BlueReductionEnabled"]),
+              let mode = status["BlueReductionMode"] as? Int, mode >= 0,
+              let available = Self.flag(status["BlueReductionAvailable"]) else { return nil }
+        return NightStatus(enabled: on, mode: mode, available: available)
+    }
+    var nightOn: Bool? { nightStatus?.enabled }
+    var controlled: Bool {
+        guard let state = nightStatus else { return false }
+        return state.available && state.enabled && state.mode == 0
+    }
+    var toneOn: Bool? { Self.flag(get("ColorAdaptationEnabled")) }
+    var white: (Double,Double)? {
+        guard let ramp = get("ColorRamp") as? [String:Any],
+              let xy = ramp["ColorRampWhitePointTarget"] as? [Double], xy.count == 2,
+              xy[0] > 0, xy[1] > 0, xy[0] + xy[1] < 1 else { return nil }
+        return (xy[0], xy[1])
+    }
+}
+
+// One journal per user, written atomically before any changes. Integer keys in
+// ColorAdaptationModeMapping need their own Codable representation.
+struct Baseline: Codable, Equatable {
+    let range: [Float]
+    let mode: Int
+    let mapping: [Int:Float]
+    let lab: [String:Float]
+    let toneEnabled: Bool
+    let temperature: Float
+    let period: Float
+    let commit: Bool
+    let fade: Float
+
+    // Use the same validation for data from the OS and data decoded from
+    // disk. Decoding a dictionary alone doesn't make it safe to write back.
+    func validate() throws {
+        guard range.count == 3, range.allSatisfy({ (1000...25000).contains($0) }),
+              range[0] < range[1], range[1] < range[2] else {
+            throw DisplayIssue("Unexpected Night Shift temperature range.")
+        }
+        guard mode >= 0, mapping[2] != nil, mapping[3] != nil, mapping[mode] != nil,
+              mapping.allSatisfy({ $0.key >= 0 && (0...1).contains($0.value) }),
+              lab["a"] != nil, lab["b"] != nil, lab.values.allSatisfy(\.isFinite) else {
+            throw DisplayIssue("Unexpected True Tone mapping or Lab shift.")
+        }
+        guard (1000...25000).contains(temperature), period.isFinite, period >= -1,
+              fade.isFinite, fade >= -1 else {
+            throw DisplayIssue("Unexpected Night Shift target or fade duration.")
+        }
+    }
+
+    // Reading the schema must work while our own override is active. The
+    // idle-only policy is checked separately, just before acquiring control.
+    static func read(_ cb: Brightness) throws -> (settings: Baseline, night: Brightness.NightStatus, factor: Float) {
+        guard let night = cb.nightStatus else { throw DisplayIssue("Cannot read Night Shift status.") }
+        guard let range = cb.get(Brightness.range) as? [Float],
+              let target = cb.get(Brightness.target) as? [String:Any],
+              let temperature = target["BlueLightReductionCCTTargetValue"] as? Float,
+              let period = target["BlueLightReductionCCTTargetPeriod"] as? Float,
+              let commit = Brightness.flag(target["BlueLightReductionCCTTargetCommit"]),
+              let factors = cb.get(Brightness.factor) as? [String:Float],
+              let factor = factors["BlueLightReductionFactorValue"], (0...1).contains(factor),
+              let fade = factors["BlueLightReductionFactorFadePeriod"] else {
+            throw DisplayIssue("Cannot read Night Shift temperature and strength.")
+        }
+        guard let mapping = cb.get(Brightness.mapping) as? [Int:Float],
+              let mode = cb.get("ColorAdaptationMode") as? Int,
+              let lab = cb.get("LabShift") as? [String:Float],
+              let toneEnabled = cb.toneOn else { throw DisplayIssue("Cannot read True Tone settings.") }
+        guard cb.white != nil else { throw DisplayIssue("Cannot read the display white point.") }
+        let snapshot = Baseline(range: range, mode: mode, mapping: mapping, lab: lab,
+                                toneEnabled: toneEnabled, temperature: temperature,
+                                period: period, commit: commit, fade: fade)
+        try snapshot.validate()
+        return (snapshot, night, factor)
+    }
+
+    static func capture(_ cb: Brightness, verifying: Bool = false) throws -> Baseline {
+        let state = try read(cb)
+        guard verifying || state.night.available else {
+            throw DisplayIssue("Night Shift unavailable in the current display preset.")
+        }
+        // A schedule enabled while Skymra was active belongs to the user.
+        // It blocks a new session but must not prevent restoration of ours.
+        guard !state.night.enabled, state.factor == 0,
+              verifying || state.night.mode == 0 else {
+            throw DisplayIssue("Turn off Night Shift and its schedule in Displays, then retry.")
+        }
+        return state.settings
+    }
+
+    func restoreMapping(_ cb: Brightness) throws {
+        if cb.get(Brightness.mapping) as? [Int:Float] != mapping {
+            // A mapping change takes effect when the selected mode changes.
+            if cb.get("ColorAdaptationMode") as? Int == mode, mode == 2 || mode == 3 {
+                try cb.setMode(mode == 2 ? 3 : 2,0.1)
+                usleep(120000)
+            }
+            try cb.put(Brightness.mapping,mapping as NSDictionary)
+        }
+        if cb.get("ColorAdaptationMode") as? Int != mode { try cb.setMode(mode,0.2); usleep(250000) }
+    }
+
+    func reinstate(_ cb: Brightness) throws {
+        // Restore independent fields even if one call fails, then verify all of them.
+        for _ in 0..<2 {
+            if cb.nightOn != false { try? cb.enabled(cb.blue,false); usleep(160000) }
+            if cb.get("LabShift") as? [String:Float] != lab { try? cb.put("LabShift",lab as NSDictionary) }
+            try? restoreMapping(cb)
+            if cb.toneOn != toneEnabled { try? cb.enabled(cb.tone,toneEnabled); usleep(180000) }
+            try? cb.put(Brightness.range,range as NSArray)
+            try? cb.put(Brightness.target, ["BlueLightReductionCCTTargetValue":temperature,
+                                          "BlueLightReductionCCTTargetPeriod":period,
+                                          "BlueLightReductionCCTTargetCommit":commit] as NSDictionary)
+            try? cb.put(Brightness.factor,["BlueLightReductionFactorFadePeriod":fade,
+                                          "BlueLightReductionFactorValue":Float(0)] as NSDictionary)
+            usleep(250000)
+            if let state = try? Baseline.capture(cb,verifying:true), state == self { return }
+        }
+        throw DisplayIssue("Restoration incomplete. Check Displays and retry recovery.")
+    }
+}

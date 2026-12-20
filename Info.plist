@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Skymra</string>
+  <key>CFBundleDisplayName</key><string>Skymra</string>
+  <key>CFBundleIdentifier</key><string>io.emeren.skymra</string>
+  <key>CFBundleExecutable</key><string>Skymra</string>
+  <key>CFBundleIconFile</key><string>Skymra.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.4.0</string>
+  <key>CFBundleVersion</key><string>0</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>LSMinimumSystemVersion</key><string>27.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocationDefaultAccuracyReduced</key><true/>
+  <key>NSLocationUsageDescription</key><string>Skymra uses your approximate location to follow sunrise and sunset as you travel.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Skymra uses your approximate location to follow sunrise and sunset as you travel.</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Johan Emerén</string>
+</dict>
+</plist>

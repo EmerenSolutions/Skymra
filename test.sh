@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+work=$(mktemp -d "${TMPDIR:-/tmp}/skymra-tests.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+xcrun swiftc -swift-version 5 -typecheck Sources/*.swift
+xcrun swiftc -swift-version 5 -O Sources/Solar.swift Tests/SolarTests.swift -o "$work/solar"
+for zone in Europe/Stockholm America/New_York Asia/Ho_Chi_Minh Pacific/Auckland; do
+    echo "$zone"
+    TZ="$zone" "$work/solar"
+done
+xcrun swiftc -swift-version 5 -O Sources/{Brightness,Engine,UpdateHealth}.swift Tests/WarmthTests.swift -o "$work/warmth"
+"$work/warmth"
+./Tests/cycle-travel.sh
+./Tests/Lifecycle/run.sh
+python3 Tests/Compatibility/run.py
+bash Tools/render-scenes.sh "$work" "$work"
+xcrun swiftc -swift-version 5 -parse-as-library Sources/{Solar,ArchipelagoScene,Popover,StatusIcon}.swift Tests/PopoverTests.swift -o "$work/popover"
+"$work/popover"

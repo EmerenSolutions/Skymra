@@ -1,0 +1,279 @@
+import Foundation
+import Combine
+
+// Use a real child and pipes for EOF, line parsing, exit and restart behavior.
+// The fake engine can only read and write fixtures beside this temporary binary.
+private enum Fixture {
+    static let home = Bundle.main.executableURL!.deletingLastPathComponent()
+    static let log = home.appendingPathComponent("commands")
+    static let next = home.appendingPathComponent("reply")
+    static let startup = home.appendingPathComponent("startup-failure")
+    static func record(_ command: String) {
+        let file = try! FileHandle(forWritingTo: log)
+        try! file.seekToEnd()
+        try! file.write(contentsOf: Data((command + "\n").utf8))
+        try! file.close()
+    }
+    static func child(_ option: String) {
+        setbuf(stdout, nil)
+        if option == "--restore" { record("RESTORE"); return }
+        precondition(option == "--engine")
+        if let message = try? String(contentsOf: startup, encoding: .utf8) {
+            try! FileManager.default.removeItem(at: startup)
+            print("ERROR " + message)
+            exit(1)
+        }
+        print("READY")
+        while let command = readLine() {
+            record(command)
+            if let reply = try? String(contentsOf: next, encoding: .utf8) {
+                try! FileManager.default.removeItem(at: next)
+                if reply == "EXIT" { exit(17) }
+                if reply == "FAIL_OFF" {
+                    Self.reply("ERROR Failed restore")
+                    print("ERROR Test error")
+                } else {
+                    print(reply)
+                }
+            } else {
+                print("OK")
+            }
+        }
+        record("EOF")
+    }
+    static func reply(_ line: String) { try! line.write(to: next, atomically: true, encoding: .utf8) }
+    static var commands: [String] {
+        (try! String(contentsOf: log, encoding: .utf8)).split(separator: "\n").map(String.init)
+    }
+}
+
+@main @MainActor
+struct Scenarios {
+    static var failures = 0
+    static var checks = 0
+    static func expect(_ success: @autoclosure () -> Bool, _ why: String, line: Int = #line) {
+        checks += 1
+        if !success() {
+            failures += 1
+            print("FAIL line \(line) - \(why), last events \(Fixture.commands.suffix(4))")
+        }
+    }
+    static func wait(_ duration: Double = 0.06) {
+        RunLoop.main.run(until: Date().addingTimeInterval(duration))
+    }
+    static func until(_ condition: () -> Bool) {
+        let end = Date().addingTimeInterval(2)
+        while !condition() && Date() < end { wait(0.01) }
+    }
+    static func workspace(_ event: Notification.Name) {
+        NSWorkspace.shared.notificationCenter.post(name: event, object: nil)
+        wait()
+    }
+    static func system(_ event: Notification.Name) {
+        NotificationCenter.default.post(name: event, object: nil)
+        wait()
+    }
+    static func main() {
+        signal(SIGPIPE, SIG_IGN)
+        if CommandLine.arguments.count > 1 {
+            Fixture.child(CommandLine.arguments[1])
+            return
+        }
+        try! Data().write(to: Fixture.log)
+        let app = SkymraController()
+        let model = app.model
+        let travel = Travel.current!
+        let prefs = UserDefaults.standard
+        let midnight = TestClock.now
+        let notice = Notification(name: .init("test.launch"))
+        let login = SMAppService.mainApp
+        login.rejectChanges = true
+        app.applicationDidFinishLaunching(notice)
+        expect(login.writes == 1 && !model.login && model.actionTitle == "Open Login Items", "failed first registration reflects the actual login setting")
+        login.rejectChanges = false
+        login.status = .enabled
+        app.applicationDidBecomeActive(notice)
+        wait(0.55)
+        expect(model.enabled && travel.running && travel.authorizations == 1, "first activation requests consent")
+        expect(login.writes == 1 && model.login && model.message.isEmpty, "opening panel notices external approval without writing to Login Items")
+        expect(Fixture.commands.isEmpty && model.kelvin == nil, "no initial fix means no warmth")
+        login.rejectChanges = true
+        model.login = false
+        wait()
+        expect(model.login && login.writes == 2 && model.actionTitle == "Open Login Items", "rejected unregister rolls back once")
+        login.rejectChanges = false
+        model.login = false
+        wait()
+        expect(login.status == .notRegistered && login.writes == 3 && model.message.isEmpty, "login toggle unregisters")
+        model.login = true
+        wait()
+        expect(login.status == .enabled && login.writes == 4, "login toggle registers")
+        login.status = .notFound
+        NSPopover.current?.performClose(nil)
+        _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+        wait()
+        expect(!model.login && login.writes == 4 && login.status == .notFound, "reading external Login Items changes never triggers unregister")
+
+        travel.fix(0)
+        until { Fixture.commands.last == "1900.000" }
+        expect(Fixture.commands == ["1900.000"] && model.kelvin == 1900, "night at equator")
+        expect(model.sunrise != nil && model.sunset != nil && model.phase == .night, "night scene and local sun times")
+        model.settingsVisible = true
+        app.popoverDidClose(notice)
+        expect(!model.settingsVisible, "closing settings returns to the landscape on next open")
+        wait()
+        var updates = 0
+        let token = model.objectWillChange.sink { updates += 1 }
+        defer { token.cancel() }
+        let lookups = SMAppService.mainApp.statusReads
+        for _ in 0..<100 { travel.onChange() }
+        print("100 unchanged fixes, \(updates) panel publications, \(SMAppService.mainApp.statusReads - lookups) login status queries")
+        expect(updates == 0 && SMAppService.mainApp.statusReads == lookups, "unchanged fixes skip panel and login work")
+        wait()
+        expect(Fixture.commands.count == 1, "duplicate fixes do not rewrite the same target")
+        let count = travel.refreshes
+        workspace(NSWorkspace.willSleepNotification)
+        expect(Fixture.commands.last == "off", "sleep restores display")
+        let sleepCount = Fixture.commands.count
+        travel.onChange()
+        system(NSApplication.didChangeScreenParametersNotification)
+        system(.NSSystemClockDidChange)
+        expect(Fixture.commands.count == sleepCount && travel.refreshes == count, "callbacks cannot warm while asleep")
+        workspace(NSWorkspace.screensDidWakeNotification)
+        expect(Fixture.commands.count == sleepCount && travel.refreshes == count, "screen wake must not override machine sleep")
+        workspace(NSWorkspace.didWakeNotification)
+        expect(Fixture.commands.last == "sync 1900.000" && travel.refreshes > count, "wake validates display and refreshes location")
+        let awakeCount = Fixture.commands.count
+        workspace(NSWorkspace.screensDidWakeNotification)
+        expect(Fixture.commands.count == awakeCount + 1 && Fixture.commands.last == "sync 1900.000", "screen wake resends unchanged target")
+        workspace(NSWorkspace.willSleepNotification)
+        TestClock.now = midnight.addingTimeInterval(12*3600)
+        workspace(NSWorkspace.didWakeNotification)
+        expect(model.kelvin == nil && model.phase == .daylight && Fixture.commands.last == "off", "wake after sunrise stays neutral")
+
+        travel.fix(180)
+        wait()
+        expect(model.kelvin == 1900, "same clock, opposite longitude")
+        NSScreen.mirrored = true
+        system(NSApplication.didChangeScreenParametersNotification)
+        expect(model.kelvin == nil && Fixture.commands.last == "off", "mirroring stops adjustments")
+        NSScreen.mirrored = false
+        NSScreen.builtIn = false
+        system(NSApplication.didChangeScreenParametersNotification)
+        expect(model.kelvin == nil && Fixture.commands.last == "off", "external-only display stays neutral")
+        NSScreen.builtIn = true
+        system(NSApplication.didChangeScreenParametersNotification)
+        expect(Fixture.commands.last == "sync 1900.000", "built-in display returns")
+        workspace(NSWorkspace.sessionDidResignActiveNotification)
+        expect(Fixture.commands.last == "off", "inactive session restores")
+        workspace(NSWorkspace.screensDidWakeNotification)
+        expect(Fixture.commands.last == "off", "screen wake must not override inactive session")
+        workspace(NSWorkspace.sessionDidBecomeActiveNotification)
+        expect(Fixture.commands.last == "sync 1900.000", "return to active session")
+        workspace(NSWorkspace.sessionDidResignActiveNotification)
+        workspace(NSWorkspace.willSleepNotification)
+        workspace(NSWorkspace.didWakeNotification)
+        expect(Fixture.commands.last == "off", "machine wake cannot override inactive session")
+        workspace(NSWorkspace.willSleepNotification)
+        workspace(NSWorkspace.sessionDidBecomeActiveNotification)
+        expect(Fixture.commands.last == "off", "session activation cannot override machine sleep")
+        workspace(NSWorkspace.didWakeNotification)
+        expect(Fixture.commands.last == "sync 1900.000", "resume only after both blockers clear")
+
+        let changes = travel.refreshes
+        system(.NSCalendarDayChanged)
+        system(.NSSystemTimeZoneDidChange)
+        TestClock.now = midnight.addingTimeInterval(6*3600)
+        system(.NSSystemClockDidChange)
+        expect(travel.refreshes >= changes + 3, "refresh location on calendar, time zone and clock changes")
+        let start = model.kelvin ?? 0
+        expect(start > 3400 && start < 6500, "clock change in the middle of a solar ramp")
+        let rampCount = Fixture.commands.count
+        let rampLookups = SMAppService.mainApp.statusReads
+        updates = 0
+        TestClock.now.addTimeInterval(5)
+        wait(0.25)
+        expect(Fixture.commands.count == rampCount, "ramp timer does not immediately refire")
+        wait(5.5)
+        let warm = model.kelvin ?? 0
+        expect(Fixture.commands.count == rampCount + 1 && warm < start && warm > 3400, "five-second timer advances sunset fade")
+        print("One changing target with acknowledgement, \(updates) panel publications, \(SMAppService.mainApp.statusReads - rampLookups) login status queries")
+        expect(updates == 1 && SMAppService.mainApp.statusReads == rampLookups, "fade publishes only the new temperature")
+        model.enabled = false
+        wait()
+        expect(!travel.running && !prefs.bool(forKey: "enabled") && Fixture.commands.last == "off", "off persists and restores")
+        workspace(NSWorkspace.didWakeNotification)
+        expect(Fixture.commands.last == "off" && !travel.running, "wake cannot override off")
+        model.enabled = true
+        wait()
+        expect(travel.running && model.kelvin == warm, "re-enable computes current ramp")
+
+        travel.needsPermission = true
+        travel.message = "Allow test location."
+        travel.fix(nil)
+        wait()
+        expect(model.kelvin == nil && model.sunrise == nil && model.sunset == nil && Fixture.commands.last == "off", "lost location restores")
+        model.action()
+        expect(travel.openedSettings == 1, "location settings action")
+        travel.needsPermission = false
+        travel.message = ""
+        TestClock.now = midnight
+        travel.fix(0)
+        model.night = 2200
+        model.night = 2000
+        model.evening = 3700
+        wait(0.28)
+        expect(prefs.integer(forKey: "night") == 2000 && prefs.integer(forKey: "evening") == 3700, "debounced temperatures saved")
+        expect(Fixture.commands.last == "2000.000" && !Fixture.commands.contains("2200.000"), "only final slider setting applied")
+
+        Fixture.reply("WARN Test limit")
+        system(NSApplication.didChangeScreenParametersNotification)
+        expect(model.message == "Test limit" && model.kelvin == 2700, "fallback warning")
+        system(NSApplication.didChangeScreenParametersNotification)
+        expect(model.message.isEmpty && model.kelvin == 2000, "OK clears both warning and fallback reading")
+        Fixture.reply("ERROR Test error\nWARN Delayed warning\nOK")
+        system(NSApplication.didChangeScreenParametersNotification)
+        until { Fixture.commands.last == "off" }
+        expect(model.message == "Test error" && model.kelvin == nil && model.actionTitle == "Retry", "display failure")
+        expect(Fixture.commands.last == "off", "failure orders a restore despite stale outputs")
+        let stoppedCount = Fixture.commands.count
+        travel.onChange()
+        system(NSApplication.didChangeScreenParametersNotification)
+        expect(Fixture.commands.count == stoppedCount, "automatic refresh cannot resume after failure")
+        model.action()
+        wait()
+        expect(Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.kelvin == 2000 && model.message.isEmpty, "explicit retry restores target")
+        Fixture.reply("FAIL_OFF")
+        model.enabled = false
+        until { model.message == "Failed restore" }
+        wait()
+        expect(Fixture.commands.suffix(3) == ["2000.000", "off", "off"] && model.message == "Failed restore", "failure of off gets exactly one retry")
+        model.enabled = true
+        until { Fixture.commands.last == "2000.000" }
+        expect(Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.message.isEmpty, "explicit re-enable releases the fault latch")
+        Fixture.reply("EXIT")
+        system(NSApplication.didChangeScreenParametersNotification)
+        until { Fixture.commands.last == "RESTORE" }
+        expect(Fixture.commands.last == "RESTORE" && model.actionTitle == "Retry", "child exit runs restore helper")
+        let incompatible = "Incompatible display interface"
+        try! incompatible.write(to: Fixture.startup, atomically: true, encoding: .utf8)
+        model.action()
+        until { Fixture.commands.filter { $0 == "RESTORE" }.count == 2 }
+        expect(model.message == incompatible && model.actionTitle == "Retry" && model.kelvin == nil,
+               "retain the specific startup error after immediate helper exit")
+        model.action()
+        until { Fixture.commands.last == "2000.000" }
+        expect(Fixture.commands.last == "2000.000", "retry starts replacement child")
+        // Quit before the preferences debounce or next run-loop turn.
+        model.evening = 4100
+        model.night = 2200
+        model.enabled = false
+        app.applicationWillTerminate(notice)
+        expect(prefs.integer(forKey: "evening") == 4100 && prefs.integer(forKey: "night") == 2200,
+               "quit preserves the final temperatures")
+        expect(!prefs.bool(forKey: "enabled"), "quit preserves an immediate disable")
+        expect(Fixture.commands.last == "EOF" && !travel.running, "quit closes input and stops travel")
+        print("\(checks) offline controller checks, \(failures) failures")
+        if failures > 0 { exit(1) }
+    }
+}
