@@ -213,6 +213,11 @@ extension Baseline {
         guard let target = session.wakeTarget else { return .conflict }
         let originalMap = mapping == saved.mapping
         let originalLab = lab == saved.lab
+        var prepared: Bool {
+            var preparing = saved.mapping
+            preparing[2] = 0
+            return originalLab && mapping == preparing
+        }
         if originalMap && originalLab && mode == saved.mode {
             // The target is preloaded with True Tone off. Its original
             // value may already have returned during a partial restore.
@@ -221,12 +226,16 @@ extension Baseline {
         if let change = session.pendingTone {
             switch change {
             case .enter:
-                var preparing = saved.mapping
-                preparing[2] = 0
-                if mapping == preparing && originalLab && (mode == 2 || (mode == saved.mode && !toneEnabled)) {
-                    return .restore
-                }
+                if prepared && (mode == 2 || (mode == saved.mode && !toneEnabled)) { return .restore }
             case .adjust(let next):
+                // The first adjustment replaces the entry journal before
+                // its setter runs. Mode 2 can still hold the prepared map.
+                if target >= 2600 {
+                    guard next.mode == 3, next.other == 0, next.strength <= Warmth.initialStrength(1) else {
+                        return .conflict
+                    }
+                    if toneEnabled && mode == 2 && prepared { return .restore }
+                }
                 // The new mapping is written first, then its mode, then Lab.
                 // Lab can still reflect the prior strength, never an arbitrary shift.
                 var nextMap = saved.mapping
@@ -248,10 +257,8 @@ extension Baseline {
             ?? DisplayJournal.Adaptation(
                 mode: 3, strength: Warmth.initialStrength(Warmth.strength(Double(target))), other: 0)
         let alternate = expected.mode == 2 ? 3 : 2
-        if session.adaptation == nil && originalLab {
-            var preparing = saved.mapping
-            preparing[2] = 0
-            if mapping == preparing && (mode == 2 || (mode == saved.mode && !toneEnabled)) { return .restore }
+        if session.adaptation == nil && prepared && (mode == 2 || (mode == saved.mode && !toneEnabled)) {
+            return .restore
         }
         let releasing = session.pendingTone == .leave && !toneEnabled
         guard toneEnabled || releasing else { return .conflict }

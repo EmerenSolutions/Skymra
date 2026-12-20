@@ -369,7 +369,7 @@ def repeated_wake(kelvin, run, worker, directory):
 
 
 def interrupted_tone_changes(kelvin, run, worker, directory):
-    """Stop after each tone write before replacing a wake target."""
+    """Stop after each journal or tone write when replacing a wake target."""
     prefix = f"tone-{kelvin}-"
     changes = ["wake 3400", "wake 2030", "1901"] if kelvin < 2600 else ["wake 2100", "2100"]
     for change in changes:
@@ -383,6 +383,24 @@ def interrupted_tone_changes(kelvin, run, worker, directory):
                        and state["BlueLightReductionCCTTargetKey"]["BlueLightReductionCCTTargetPeriod"] == 0]
         okay = trace.returncode == 0 and len(interrupted) >= 2 and "RESTORED 71" in trace.stdout
         yield prefix + change + "-trace", okay, trace.stdout + trace.stderr
+        # A journal is committed before the next setter. Pair it with the
+        # preceding display snapshot to replay a crash between those writes.
+        for num, (before, after) in enumerate(zip(samples, samples[1:])):
+            if before["journal"] == after["journal"]:
+                continue
+            boundary = dict(before, journal=after["journal"])
+            name = prefix + change + f"-journal-{num}"
+            yield name, *run(boundary, "--recover-if-owned", "restore", "Restored and verified")
+            pending = json.loads(after["journal"])["skymraSession"].get("pendingTone", {})
+            if kelvin >= 2600 and "adjust" in pending:
+                yield name + "-explicit", *run(boundary, "--restore", "restore", "Restored and verified")
+                for field, key, value in [("ColorAdaptationModeMapping", "3", 0.125), ("LabShift", "a", 9.125)]:
+                    foreign = deepcopy(boundary)
+                    foreign[field][key] = value
+                    yield name + field, *run(foreign, "--restore", "reject", "conflict")
+                for field, value in [("ColorAdaptationMode", 3), ("ColorAdaptationEnabled", False)]:
+                    foreign = dict(boundary, **{field: value})
+                    yield name + field, *run(foreign, "--restore", "reject", "conflict")
         for num, state in enumerate(interrupted):
             yield prefix + change + str(num), *run(state, "--recover-if-owned", "restore", "Restored and verified")
             foreign = deepcopy(state)
