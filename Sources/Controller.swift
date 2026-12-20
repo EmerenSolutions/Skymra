@@ -207,8 +207,8 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         publish(\.place, place)
         publish(\.next, label)
         let enabled = model.enabled && display.issue.isEmpty
-        if !enabled || (!suspended && state != nil && state?.kelvin == nil) { wakePending = false }
-        let target = usable && !suspended && enabled ? state?.kelvin : nil
+        if !enabled || (!suspended && state != nil && state?.displayTarget == nil) { wakePending = false }
+        let target = usable && !suspended && enabled ? state?.displayTarget : nil
         display.send(target, revalidate: revalidateDisplay, wake: wakePending)
         if !enabled || display.restoration != .restoring {
             revalidateDisplay = false

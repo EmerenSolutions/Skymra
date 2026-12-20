@@ -343,7 +343,7 @@ final class Engine {
     /// The visible fade can continue after this call returns.
     func apply(_ kelvin: Double, reason: Reason = .schedule) throws {
         guard kelvin.isFinite, (1900...6500).contains(kelvin) else { throw DisplayIssue("Invalid temperature.") }
-        if kelvin >= 6499.9 { try restore(); return }
+        if Solar.restoresDisplay(kelvin) { try restore(); return }
         let waking = reason == .wake
         let revalidate = waking || reason == .sync
         let force = reason == .correction

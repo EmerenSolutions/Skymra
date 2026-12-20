@@ -5,7 +5,9 @@ enum SolarPhase: String, CaseIterable {
 }
 
 struct SolarState {
-    let kelvin: Double?  // nil restores the native display
+    let kelvin: Double?  // precise solar curve
+    /// Keep the curve continuous while matching the helper's restoration threshold.
+    var displayTarget: Double? { kelvin.flatMap { Solar.restoresDisplay($0) ? nil : $0 } }
     let phase: SolarPhase
     let nextChange: Date
     let nextEvent: Date?  // nil when the label describes a continuous state
@@ -22,6 +24,13 @@ enum Solar {
     private static let horizon = sin(-0.8333 * rad)
     private static let neutral = 6500.0
     private static let warmest = 1900.0
+
+    /// The helper receives three decimals. Treat the last tenth of a kelvin
+    /// as native before sending a target, so the panel cannot show an active
+    /// adjustment after the helper has restored the display.
+    static func restoresDisplay(_ kelvin: Double) -> Bool {
+        (kelvin * 1000).rounded() >= (neutral - 0.1) * 1000
+    }
 
     /// Compute the display target and next wakeup. A fade needs intermediate
     /// updates even when the next user-visible solar event is hours away.

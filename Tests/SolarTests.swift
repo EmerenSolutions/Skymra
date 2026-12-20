@@ -11,6 +11,7 @@ struct SolarTests {
         }
         let summer = at("2026-06-21T12:00:00Z")
         let winter = at("2026-12-21T12:00:00Z")
+        precondition(!Solar.restoresDisplay(6499.8994) && Solar.restoresDisplay(6499.8996))
         let fixtures: [(Date, Double, Double, String, String)] = [
             (winter, 59.33, 18.07, "2026-12-21T07:43:00Z", "2026-12-21T13:48:00Z"),
             (summer, 59.33, 18.07, "2026-06-21T01:31:00Z", "2026-06-21T20:08:00Z"),
@@ -28,6 +29,10 @@ struct SolarTests {
             precondition(here(set.addingTimeInterval(-1800)).kelvin == nil)
             precondition(here(set.addingTimeInterval(1800)).kelvin == 3400)
             precondition(here(rise.addingTimeInterval(1800)).kelvin == nil)
+            // The final fraction of a degree is already a native restore in the engine.
+            precondition(here(rise.addingTimeInterval(1795)).displayTarget == nil)
+            precondition(here(set.addingTimeInterval(-1795)).displayTarget == nil)
+            precondition(here(rise.addingTimeInterval(1780)).displayTarget != nil)
             precondition(here(rise.addingTimeInterval(-1800)).kelvin == 3400)
             let half = 1.0 / (0.5 / 6500.0 + 0.5 / 3400.0)
             precondition(abs(here(set).kelvin! - half) < 0.001)
