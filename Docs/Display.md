@@ -22,7 +22,11 @@ A separate process saves the original settings in `~/Library/Application Support
 
 These safeguards apply to builds from `main` after this change. The [0.4.2 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) uses the earlier recovery behavior.
 
-The menu shows **Restoring…** until the helper confirms the current request. A timeout or failure shows **Check display** with **Retry**. Skymra compares the display with its saved settings and the values it requested before writing again.
+The menu shows **Restoring…** until the helper confirms the current request. Skymra updates its reading only after the helper checks the requested settings. During a fade, it keeps only the newest waiting target. Off cancels that target and takes priority over late replies.
+
+If startup, an adjustment or restoration takes longer than five seconds of awake time, the menu shows **Check display** with **Retry**. Skymra stops sending commands and closes the pipe so the helper can restore when macOS responds. A stuck system call can delay restoration. Retry waits for the previous helper to exit before starting another.
+
+On screen sleep, Skymra requests restoration. When the display wakes and the user session is active, it recalculates the current solar target before enabling warmth. The journal records this immediate transition separately so recovery can distinguish it from a manual change. Skymra compares the display with its saved settings and the values it requested before writing again.
 
 - If the original settings are already in place, Skymra clears the journal without writing to the display.
 - A recognizable interrupted adjustment can be restored automatically. If only partial evidence remains, quit Skymra and use `--restore` to confirm recovery.

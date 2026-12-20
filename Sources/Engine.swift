@@ -29,11 +29,13 @@ enum Warmth {
         return u(x, y)
     }
 
+    static func initialStrength(_ amount: Double) -> Float { Float(min(0.45, amount)) }
+
     /// Limits increases in True Tone strength as the white point approaches the
     /// warmth limit. Pass a negative `previous` for the first adjustment.
     static func bounded(_ requested: Double, previous: Float, x: Double, y: Double) -> Float {
         let wanted = min(1, max(0, requested))
-        if previous < 0 { return Float(min(0.45, wanted)) }
+        if previous < 0 { return initialStrength(wanted) }
         let room = max(0, min((reference(1930) - u(x, y)) * 8, (0.537 - x) * 8))
         return Float(min(wanted, Double(previous) + min(0.18, room)))
     }
@@ -49,7 +51,8 @@ final class Engine {
     static let span: [Float] = [1900, 4100, 6500]
     let cb: Brightness
     private var health: UpdateHealth
-    private var original: Baseline?
+    private var record: DisplayJournal?
+    private var original: Baseline? { record?.saved }
     private var claim = DisplayClaim()
     private(set) var recoveryMessage = "No pending display recovery."
     private var last: Double?
@@ -65,7 +68,7 @@ final class Engine {
 
     // This path is also used by --check. Never acquire the controller lock,
     // edit the journal, restore a setting or issue a test write here.
-    private static func recoverySettings() throws -> Baseline? {
+    private static func recoverySettings() throws -> DisplayJournal? {
         let data: Data
         do {
             data = try Data(contentsOf: journal)
@@ -75,9 +78,7 @@ final class Engine {
             throw DisplayIssue("Cannot read the display recovery file. Check access to Display.json.")
         }
         do {
-            let saved = try JSONDecoder().decode(Baseline.self, from: data)
-            try saved.validate()
-            return saved
+            return try JSONDecoder().decode(DisplayJournal.self, from: data)
         } catch {
             throw DisplayIssue(
                 "Invalid display recovery settings. Display.json was kept. Check Displays before retrying.")
@@ -91,13 +92,17 @@ final class Engine {
             let cb = try Brightness()
             let saved = try recoverySettings()
             let state = try Baseline.read(cb)
+            try cb.checkSessionSupport()
             guard builtIn else { return (2, "Waiting for an active, unmirrored built-in display.") }
             guard state.night.available else { return (2, "Night Shift is unavailable in the current display preset.") }
             guard state.night.mode == 0 else { return (2, "Turn off the Night Shift schedule in Displays.") }
             if let saved {
-                let plan = RecoveryPlan.plan(saved: saved, live: state)
+                let plan = RecoveryPlan.plan(journal: saved, live: state)
                 guard !disputed || plan == .verified else { return (2, RecoveryPlan.conflict.explanation) }
                 guard state.night.enabled, plan == .restore else { return (2, plan.explanation) }
+                guard state.night.controlled, state.factor == 1 else {
+                    return (2, "Recovery settings found without the expected session.")
+                }
                 return (0, "Skymra override detected. Saved recovery settings are valid.")
             }
             guard !state.night.enabled, state.factor == 0 else {
@@ -127,8 +132,8 @@ final class Engine {
 
     /// A relaunch or helper restart must never authorize writes just because a
     /// file exists. Keep ambiguous journals until a deliberate --restore.
-    private func recover(_ saved: Baseline, live: Baseline.Snapshot, explicit: Bool) throws {
-        let plan = RecoveryPlan.plan(saved: saved, live: live)
+    private func recover(_ journal: DisplayJournal, live: Baseline.Snapshot, explicit: Bool) throws {
+        let plan = RecoveryPlan.plan(journal: journal, live: live)
         switch plan {
         case .verified:
             try finishRecovery()
@@ -150,8 +155,9 @@ final class Engine {
                 guard explicit else { throw DisplayIssue(RecoveryPlan.confirm.explanation) }
             }
             guard plan == .restore || explicit else { throw DisplayIssue(plan.explanation) }
-            original = saved
+            record = journal
             claim.begin(live.settings, active: live.night.enabled || live.factor != 0)
+            claim.sessionConfirmed = live.night.controlled
             try restore(recovering: live)
             recoveryMessage = "Restored and verified the saved display settings."
         }
@@ -180,66 +186,126 @@ final class Engine {
         try finishRecovery()
         health.didRestore()
         claim = DisplayClaim()
-        original = nil; last = nil; deep = false; limited = false
+        record = nil; last = nil; deep = false; limited = false
         lastStrength = -1; trim = 0; expectedLab = nil
     }
 
-    private func acquire() throws {
-        let baseline = try Baseline.capture(cb)
-        if Self.disputed { try FileManager.default.removeItem(at: Self.conflict) }
-        try JSONEncoder().encode(baseline).write(to: Self.journal, options: .atomic)
-        if health.needsApply, try Self.recoverySettings() != baseline {
+    /// Update the baseline and wake intent together before a zero-period
+    /// request. A normal fade never needs a journal rewrite per step.
+    private func save(_ entry: DisplayJournal) throws {
+        try JSONEncoder().encode(entry).write(to: Self.journal, options: .atomic)
+        if health.needsApply, try Self.recoverySettings() != entry {
             throw DisplayIssue("macOS update check failed. Could not verify display recovery settings.")
         }
-        original = baseline
+        record = entry
+    }
+
+    /// Check synchronously on wake. Preserve the usual settling window
+    /// for slow displays and validate ownership after every wait.
+    private func prepared(
+        _ delay: UInt32, immediate: Bool, saved: Baseline,
+        ready: (Baseline.Snapshot) -> Bool
+    ) throws -> Bool {
+        if immediate, let state = try? Baseline.read(cb, requireWhite: false) {
+            try claim.check(state, saved: saved)
+            if ready(state) { return true }
+        }
+        return try ready(claim.settle(delay, cb, saved: saved))
+    }
+
+    /// Preload the solar target while Night Shift is off. Only an untimed
+    /// session is accepted at startup. macOS can timestamp it later on sleep.
+    private func acquire(wakeTarget: Float?) throws {
+        try cb.checkSessionSupport()
+        let immediate = wakeTarget != nil
+        let baseline = try Baseline.capture(cb, waking: immediate)
+        if Self.disputed { try FileManager.default.removeItem(at: Self.conflict) }
+        try save(DisplayJournal(baseline, wakeTarget: wakeTarget))
         claim.begin(baseline)
         claim.record { $0.range = Self.span }
         try cb.put(Brightness.range, Self.span as NSArray)
-        let ranged = try claim.settle(100000, cb, saved: baseline)
-        guard ranged.settings.range == Self.span else {
-            throw DisplayIssue("This display does not support Skymra's temperature range.")
-        }
+        guard try prepared(100_000, immediate: immediate, saved: baseline, ready: { $0.settings.range == Self.span })
+        else { throw DisplayIssue("This display does not support Skymra's temperature range.") }
         claim.confirm()
         if baseline.toneEnabled {
             claim.record { $0.toneEnabled = false }
             try cb.enabled(cb.tone, false)
         }
+        let initial = wakeTarget ?? 6500
+        let duration = immediate ? DisplayTransition.wake : DisplayTransition.prepare
         claim.record {
-            $0.temperature = 6500; $0.period = 0.1; $0.commit = false
+            $0.temperature = initial; $0.period = duration; $0.commit = false
         }
-        try cb.setCCT(6500, over: 0.1)
-        let neutral = try claim.settle(120000, cb, saved: baseline)
-        guard !neutral.settings.toneEnabled, neutral.settings.temperature == 6500,
-            neutral.settings.period == 0.1, !neutral.settings.commit
-        else {
-            throw DisplayIssue("macOS did not prepare a neutral display. Skymra stopped.")
-        }
-        claim.initiatedNightShift = true
-        try cb.enabled(cb.blue, true)
-        let active = try claim.settle(150000, cb, saved: baseline)
-        guard claim.matchesRequest(active) else {
-            throw DisplayIssue("Night Shift unavailable in the current display preset.")
-        }
+        try cb.setCCT(initial, over: duration)
+        guard
+            try prepared(
+                120_000, immediate: immediate, saved: baseline,
+                ready: {
+                    !$0.settings.toneEnabled && $0.settings.temperature == initial
+                        && $0.settings.period == duration && !$0.settings.commit
+                })
+        else { throw DisplayIssue("macOS did not prepare the requested display temperature. Skymra stopped.") }
         claim.confirm()
+        claim.initiatedNightShift = true
+        try cb.enableSession()
+        for delay: UInt32 in [150_000, 80_000, 160_000] {
+            if try prepared(
+                delay, immediate: immediate && delay == 150_000, saved: baseline,
+                ready: {
+                    claim.matchesRequest($0) && !$0.night.hasTimestamp
+                })
+            {
+                claim.sessionConfirmed = true
+                return
+            }
+        }
+        throw DisplayIssue("macOS did not confirm Skymra's Night Shift session. Skymra stopped.")
+    }
+
+    /// Until the first post-wake CCT write, only the previous wake
+    /// target and the explicitly requested tone transition are recoverable.
+    private func noteTransition(_ change: DisplayJournal.ToneChange) throws {
+        guard last != nil, let saved = original, let session = record?.session, let target = session.wakeTarget else {
+            return
+        }
+        try save(DisplayJournal(saved, wakeTarget: target, adaptation: session.adaptation, pendingTone: change))
     }
 
     private func extended(_ k: Double, _ seconds: Float, _ saved: Baseline, force: Bool) throws {
+        let waking = seconds == DisplayTransition.wake
         if !deep {
+            try noteTransition(.enter)
             var map = saved.mapping
             mode = 2; map[mode] = 0
             claim.record { $0.mapping = map }
             try cb.put(Brightness.mapping, map as NSDictionary)
             claim.record { $0.mode = mode }
-            try cb.setMode(mode, 0.12)
-            try claim.settle(140000, cb, saved: saved)
+            try cb.setMode(mode, waking ? DisplayTransition.wake : DisplayTransition.prepareDeep)
+            guard
+                try prepared(
+                    140_000, immediate: waking, saved: saved,
+                    ready: {
+                        $0.night.controlled && $0.settings.mode == mode && $0.settings.mapping == map
+                    })
+            else { throw DisplayIssue("macOS did not prepare True Tone for deep warmth.") }
             claim.record { $0.toneEnabled = true }
             try cb.enabled(cb.tone, true)
-            let active = try claim.settle(180000, cb, saved: saved)
-            guard active.settings.toneEnabled else { throw DisplayIssue("True Tone is unavailable for deep warmth.") }
+            guard
+                try prepared(
+                    180_000, immediate: waking, saved: saved,
+                    ready: {
+                        $0.night.controlled && $0.settings.toneEnabled
+                    })
+            else { throw DisplayIssue("True Tone is unavailable for deep warmth.") }
             deep = true
         }
         let amount = Warmth.strength(k)
-        guard let (x, y) = cb.white else { throw DisplayIssue("Cannot verify the display white point.") }
+        var white = cb.white
+        if waking && white == nil {
+            let state = try claim.settle(80_000, cb, saved: saved)
+            if claim.matchesRequest(state) { white = cb.white }
+        }
+        guard let (x, y) = white else { throw DisplayIssue("Cannot verify the display white point.") }
         let strength = Warmth.bounded(amount + trim, previous: lastStrength, x: x, y: y)
         trim = Double(strength) - amount
         if strength != lastStrength {
@@ -248,6 +314,7 @@ final class Engine {
             var mapping = saved.mapping
             mapping[next] = strength
             mapping[mode] = max(lastStrength, 0)
+            try noteTransition(.adjust(.init(mode: next, strength: strength, other: max(lastStrength, 0))))
             claim.record { $0.mapping = mapping }
             try cb.put(Brightness.mapping, mapping as NSDictionary)
             claim.record { $0.mode = next }
@@ -269,12 +336,17 @@ final class Engine {
         return claim.matchesRequest(state)
     }
 
+    enum Reason { case schedule, sync, wake, correction }
+
     /// Requests a target in kelvin. A neutral target restores the original settings.
     /// The engine verifies the stored target when it writes a new setting.
     /// The visible fade can continue after this call returns.
-    func apply(_ kelvin: Double, force: Bool = false, revalidate: Bool = false) throws {
+    func apply(_ kelvin: Double, reason: Reason = .schedule) throws {
         guard kelvin.isFinite, (1900...6500).contains(kelvin) else { throw DisplayIssue("Invalid temperature.") }
-        if kelvin >= 6499.9 { try restore(); return }
+        if Solar.restoresDisplay(kelvin) { try restore(); return }
+        let waking = reason == .wake
+        let revalidate = waking || reason == .sync
+        let force = reason == .correction
         if let saved = original {
             let state = try Baseline.read(cb, requireWhite: false)
             let idle = !state.night.enabled && state.factor == 0 && state.settings == saved
@@ -284,7 +356,8 @@ final class Engine {
                 try restore()
             }
         }
-        if original == nil { try acquire() }
+        let preloaded = waking && original == nil
+        if original == nil { try acquire(wakeTarget: waking ? Float(kelvin) : nil) }
         guard let saved = original, cb.controlled else {
             throw DisplayIssue("Another app or macOS changed Night Shift. Check Displays and retry.")
         }
@@ -292,11 +365,17 @@ final class Engine {
         // floor still gets WARN replies without restarting the same transition.
         let target = limited ? max(2700, kelvin) : kelvin
         if !force, let previous = last, abs(previous - target) < 0.05 { return }
-        let seconds: Float = force ? 0.65 : (abs((last ?? 6500) - target) > 60 ? 2 : 4.8)
+        let seconds: Float
+        switch reason {
+        case .wake: seconds = DisplayTransition.wake
+        case .correction: seconds = DisplayTransition.correction
+        case .schedule, .sync: seconds = DisplayTransition.scheduled(from: last ?? 6500, to: target)
+        }
         let wasDeep = deep
         if target < 2600 {
             try extended(target, seconds, saved, force: force)
         } else if deep {
+            try noteTransition(.leave)
             claim.record { $0.toneEnabled = false }
             try cb.enabled(cb.tone, false)
             claim.record { $0.lab = saved.lab }
@@ -305,11 +384,21 @@ final class Engine {
             deep = false; trim = 0; lastStrength = -1; expectedLab = nil
         }
         let request = Float(target)
-        claim.record {
-            $0.temperature = request; $0.period = seconds; $0.commit = false
+        if !preloaded {
+            if waking {
+                // Screen and system notifications can arrive with a changed
+                // target while a previous wake still owns the display.
+                try save(
+                    DisplayJournal(
+                        saved, wakeTarget: request, previous: record?.session?.wakeTarget,
+                        adaptation: claim.adaptation))
+            }
+            claim.record {
+                $0.temperature = request; $0.period = seconds; $0.commit = false
+            }
+            try cb.setCCT(request, over: seconds)
         }
-        try cb.setCCT(request, over: seconds)
-        last = target; settledAt = uptime + Double(seconds)
+        last = target; settledAt = uptime + (waking ? 0.25 : Double(seconds))
         // A successful setter only acknowledges the request. Check the stored
         // targets rather than the in-progress white point. Allow propagation
         // through CoreBrightness before declaring a failed write.
@@ -322,6 +411,14 @@ final class Engine {
             throw DisplayIssue("macOS did not apply the requested display settings. Skymra stopped.")
         }
         claim.confirm()
+        // Once the next target is verified, an older zero-duration
+        // override can no longer be evidence of an interrupted write.
+        if let session = record?.session, session.previousWakeTarget != nil || (!waking && session.wakeTarget != nil) {
+            try save(
+                DisplayJournal(
+                    saved, wakeTarget: waking ? request : nil,
+                    adaptation: waking ? session.adaptation : nil))
+        }
         if limited {
             health.cancelCycle()
         } else if health.needsApply {
@@ -348,11 +445,11 @@ final class Engine {
         let error = Warmth.reference(max(1930, k)) - u
         if u > Warmth.reference(1900) || x > 0.54 {
             trim = max(-0.9, trim - max(0.06, abs(error) * 16))
-            try apply(k, force: true)
+            try apply(k, reason: .correction)
             DisplayPlatform.settle(850000)
             if let (a, b) = cb.white, Warmth.u(a, b) <= Warmth.reference(1900), a <= 0.54 { return false }
             limited = true
-            try apply(k, force: true)
+            try apply(k, reason: .correction)
             return true
         }
         if abs(error) > 0.0015 && uptime >= settledAt {
@@ -360,9 +457,42 @@ final class Engine {
             let amount = Warmth.strength(k)
             let next = max(-amount, min(1 - amount, trim + correction))
             let bounded = Warmth.bounded(amount + next, previous: lastStrength, x: x, y: y)
-            if abs(bounded - lastStrength) > 0.001 { trim = next; try apply(k, force: true) }
+            if abs(bounded - lastStrength) > 0.001 { trim = next; try apply(k, reason: .correction) }
         }
         return false
+    }
+
+    private static let limitWarning = "Limited to 2700 K to protect the warmth limit."
+
+    /// The menu sends "set <id> [sync|wake] <target>".
+    /// Echo the ID only after verification, including any protective limit.
+    /// Plain temperatures and sync remain available to command-line clients.
+    private func applyCommand(_ line: String) throws {
+        var command = line[...]
+        var request: UInt64?
+        if command.hasPrefix("set ") {
+            let parts = command.dropFirst(4).split(separator: " ", maxSplits: 1)
+            guard parts.count == 2, let id = UInt64(parts[0]) else { throw DisplayIssue("Invalid command.") }
+            request = id
+            command = parts[1]
+        }
+        let reason: Reason
+        if command.hasPrefix("wake ") {
+            reason = .wake
+            command = command.dropFirst(5)
+        } else if command.hasPrefix("sync ") {
+            reason = .sync
+            command = command.dropFirst(5)
+        } else {
+            reason = .schedule
+        }
+        guard let kelvin = Double(command) else { throw DisplayIssue("Invalid command.") }
+        try apply(kelvin, reason: reason)
+        if let request {
+            print("APPLIED \(request)" + (limited ? " " + Self.limitWarning : ""))
+        } else {
+            print(limited ? "WARN " + Self.limitWarning : "OK")
+        }
     }
 
     /// Runs the line-based helper protocol. Closing the command pipe triggers
@@ -388,7 +518,7 @@ final class Engine {
                 var running = true
                 while running {
                     running = try autoreleasepool { () throws -> Bool in
-                        if try engine.check() { print("WARN Limited to 2700 K to protect the warmth limit.") }
+                        if try engine.check() { print("WARN " + limitWarning) }
                         let timeout: Int32 =
                             engine.deep ? Int32(ceil(max(0, engine.nextCheck - engine.uptime) * 1000)) : -1
                         let result = poll(&input, 1, timeout)
@@ -414,14 +544,10 @@ final class Engine {
                                 if failed && line != "off" { continue }
                                 if line == "off" {
                                     try engine.restore()
-                                } else if line.hasPrefix("sync "), let k = Double(line.dropFirst(5)) {
-                                    try engine.apply(k, revalidate: true)
-                                } else if let k = Double(line) {
-                                    try engine.apply(k)
+                                    print("OK")
                                 } else {
-                                    throw DisplayIssue("Invalid command.")
+                                    try engine.applyCommand(line)
                                 }
-                                print(engine.limited ? "WARN Limited to 2700 K to protect the warmth limit." : "OK")
                             } catch {
                                 failed = true
                                 engine.health.cancelCycle()

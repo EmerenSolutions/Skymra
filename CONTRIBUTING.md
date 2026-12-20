@@ -17,6 +17,8 @@ From the repository root, install the pinned SwiftLint version once with `./Tool
 
 Use `./Tools/quality.sh format` for intentional formatting and review the diff before committing. Keep unrelated reformatting separate.
 
+For changes to signing, packaging or build numbers, also run `python3 Tests/ReleaseTests.py` and `./Tools/test-packaging.sh`. These use disposable files, isolated counters and ad hoc signatures. They never install or launch Skymra.
+
 ## Pull requests
 
 1. Branch from current `main` in your fork. Keep the change focused and include a regression test for a fix.

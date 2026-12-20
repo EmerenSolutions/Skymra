@@ -20,6 +20,8 @@ xcuserdata/
 
 # Recovery data, diagnostics and local notes
 Display.json
+Display.conflict
+Display-*.superseded
 Control.lock
 VerifiedOSBuild
 Audit-*/

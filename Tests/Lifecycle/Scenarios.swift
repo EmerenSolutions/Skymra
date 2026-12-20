@@ -12,6 +12,7 @@ private enum Fixture {
     static let recoveryFailure = home.appendingPathComponent("fail-recovery")
     static let startupHold = home.appendingPathComponent("hold-startup-exit")
     static let startup = home.appendingPathComponent("startup-failure")
+    static let readyHold = home.appendingPathComponent("hold-ready")
     static func record(_ command: String) {
         let file = try! FileHandle(forWritingTo: log)
         try! file.seekToEnd()
@@ -49,10 +50,14 @@ private enum Fixture {
             awaitFlag(startupHold, present: false)
             exit(1)
         }
+        awaitFlag(readyHold, present: false)
         print("READY")
         while let command = readLine() {
             let request = command.hasPrefix("off ") ? UInt64(command.dropFirst(4)) : nil
-            let acknowledgement = request.map { "RESTORED " + String($0) } ?? "OK"
+            let parts = command.split(separator: " ", maxSplits: 2)
+            let target = parts.count == 3 && parts[0] == "set" ? UInt64(parts[1]) : nil
+            let acknowledgement =
+                request.map { "RESTORED " + String($0) } ?? target.map { "APPLIED " + String($0) } ?? "OK"
             // Capture the reply before recording the command. The parent
             // can arm the next fault as soon as it sees that log entry.
             let reply = try? String(contentsOf: next, encoding: .utf8)
@@ -68,14 +73,25 @@ private enum Fixture {
                     try! FileManager.default.removeItem(at: release)
                     exit(1)
                 }
-                if reply == "WARN_LATER" {
+                if reply == "HOLD_TARGET" {
+                    guard let target else { fatalError("Expected an identified target") }
+                    print("OK\nAPPLIED \(target - 1)\nRESTORED \(target)")
+                    awaitFlag(release, present: true)
+                    try! FileManager.default.removeItem(at: release)
+                    print(acknowledgement)
+                    print(acknowledgement + " Duplicate")
+                } else if reply == "WARN_LATER" {
+                    print(acknowledgement)
                     awaitFlag(release, present: true)
                     try? FileManager.default.removeItem(at: release)
                     print("WARN Limit\nWARN Limit")
+                } else if reply.hasPrefix("WARN "), target != nil {
+                    print(acknowledgement + " " + reply.dropFirst(5))
                 } else if reply == "DELAY" || reply == "MISSING" {
                     guard let request else { fatalError("Expected an identified off request") }
                     print("OK")
                     print("WARN Old command")
+                    print("APPLIED " + String(request))
                     print("RESTORED " + String(request - 1))
                     if reply == "DELAY" {
                         awaitFlag(release, present: true)
@@ -96,7 +112,11 @@ private enum Fixture {
     }
     static func reply(_ line: String) { try! line.write(to: next, atomically: true, encoding: .utf8) }
     static var commands: [String] {
-        rawCommands.map { $0.hasPrefix("off ") ? "off" : $0 }
+        rawCommands.map { command in
+            if command.hasPrefix("off ") { return "off" }
+            if command.hasPrefix("set ") { return String(command.split(separator: " ", maxSplits: 2)[2]) }
+            return command
+        }
     }
     static var rawCommands: [String] {
         (try! String(contentsOf: log, encoding: .utf8)).split(separator: "\n").map(String.init)
@@ -135,6 +155,87 @@ struct Scenarios {
         NotificationCenter.default.post(name: event, object: nil)
         wait()
     }
+
+    /// Hold a real pipe open so the parent sees stale responses before the
+    /// actual reply. Count the commands after release to expose queued writes.
+    static func targetAcknowledgements() {
+        let client = DisplayEngineClient(timeout: 1.5)
+        var readings: [Double] = []
+        client.onFeedback = { [weak client] in
+            if let value = client?.confirmedTarget { readings.append(value) }
+        }
+        client.start()
+        until { client.restoration == .idle }
+        let start = Fixture.commands.count
+        Fixture.reply("HOLD_TARGET")
+        client.send(3500)
+        until { Fixture.commands.last == "3500.000" }
+        client.send(3200, revalidate: true)
+        for value in 3000...3100 { client.send(Double(value)) }
+        expect(client.restoration == .idle && readings.isEmpty, "no target is confirmed by writing to the pipe")
+        try! Data().write(to: Fixture.release)
+        until { client.confirmedTarget == 3100 }
+        expect(
+            Fixture.commands.dropFirst(start) == ["3500.000", "sync 3100.000"]
+                && readings == [3500, 3100] && client.warning.isEmpty,
+            "only the latest queued target survives, preserving revalidation and ignoring duplicate replies")
+
+        Fixture.reply("HOLD_TARGET")
+        client.send(3000)
+        until { Fixture.commands.last == "3000.000" }
+        client.send(2900)
+        client.send(nil)
+        client.send(2800)
+        Fixture.reply("DELAY")
+        try! Data().write(to: Fixture.release)
+        until { Fixture.commands.last == "off" }
+        expect(
+            client.restoration == .restoring && client.confirmedTarget == nil && readings == [3500, 3100],
+            "Off drops queued warmth and supersedes the earlier target reply")
+        try! Data().write(to: Fixture.release)
+        until { client.restoration == .confirmed }
+        expect(Fixture.commands.suffix(2) == ["3000.000", "off"], "Off cannot leave a target in the pipe")
+
+        Fixture.reply("HOLD_TARGET")
+        client.send(2700, revalidate: true)
+        until { Fixture.commands.last == "sync 2700.000" }
+        client.send(2600)
+        until { client.restoration == .failed }
+        expect(
+            client.issue.contains("timed out") && client.confirmedTarget == nil && client.warning.isEmpty,
+            "generic OK, stale target and matching restore IDs cannot acknowledge a stalled target")
+        client.send(2500)
+        client.retry()
+        client.send(2400)
+        expect(client.restoration == .restoring, "retry waits for the stalled worker to relinquish control")
+        until { client.restoration == .failed }
+        expect(
+            client.issue.contains("timed out") && Fixture.commands.last == "sync 2700.000",
+            "retry cannot keep waiting indefinitely or send work through the blocked pipe")
+        client.retry()
+        try! Data().write(to: Fixture.release)
+        until { client.restoration == .idle && Fixture.commands.last == "EOF" }
+        expect(
+            Fixture.commands.suffix(2) == ["sync 2700.000", "EOF"] && readings == [3500, 3100],
+            "a late reply cannot confirm a target or replay a queued change during restart")
+        client.send(2300)
+        until { client.confirmedTarget == 2300 }
+        expect(client.issue.isEmpty && client.restoration == .active, "a fresh helper can confirm a new request")
+        Fixture.reply("HOLD_TARGET")
+        client.send(3000)
+        until { Fixture.commands.last == "3000.000" }
+        client.send(3400, wake: true)
+        client.send(3500, revalidate: true)
+        client.send(3600)
+        try! Data().write(to: Fixture.release)
+        until { client.confirmedTarget == 3600 }
+        expect(
+            Fixture.commands.suffix(2) == ["3000.000", "wake 3600.000"],
+            "a queued wake uses the latest target and takes precedence over revalidation")
+        client.stop()
+        until { Fixture.commands.last == "EOF" }
+    }
+
     static func main() {
         signal(SIGPIPE, SIG_IGN)
         if CommandLine.arguments.count > 1 {
@@ -185,7 +286,7 @@ struct Scenarios {
             "reading external Login Items changes never triggers unregister")
 
         travel.fix(0)
-        until { Fixture.commands.last == "1900.000" }
+        until { Fixture.commands.last == "1900.000" && model.kelvin == 1900 }
         expect(Fixture.commands == ["1900.000"] && model.kelvin == 1900, "night at equator")
         expect(model.sunrise != nil && model.sunset != nil && model.phase == .night, "night scene and local sun times")
         model.settingsVisible = true
@@ -205,6 +306,7 @@ struct Scenarios {
         expect(Fixture.commands.count == 1, "duplicate fixes do not rewrite the same target")
         let count = travel.refreshes
         workspace(NSWorkspace.willSleepNotification)
+        until { model.restoration == .confirmed }
         expect(Fixture.commands.last == "off", "sleep restores display")
         let sleepCount = Fixture.commands.count
         travel.onChange()
@@ -216,26 +318,80 @@ struct Scenarios {
             Fixture.commands.count == sleepCount && travel.refreshes == count,
             "screen wake must not override machine sleep")
         workspace(NSWorkspace.didWakeNotification)
+        until { Fixture.commands.last == "wake 1900.000" }
         expect(
-            Fixture.commands.last == "sync 1900.000" && travel.refreshes > count,
+            Fixture.commands.last == "wake 1900.000" && travel.refreshes > count,
             "wake validates display and refreshes location")
         let awakeCount = Fixture.commands.count
         workspace(NSWorkspace.screensDidWakeNotification)
+        until { Fixture.commands.count > awakeCount }
         expect(
-            Fixture.commands.count == awakeCount + 1 && Fixture.commands.last == "sync 1900.000",
+            Fixture.commands.count == awakeCount + 1 && Fixture.commands.last == "wake 1900.000",
             "screen wake resends unchanged target")
+        workspace(NSWorkspace.screensDidSleepNotification)
+        until { model.restoration == .confirmed }
+        let screenSleepCount = Fixture.commands.count
+        expect(
+            Fixture.commands.last == "off" && app.pendingTimer == nil, "display-only sleep restores and stops updates")
+        system(NSApplication.didChangeScreenParametersNotification)
+        travel.onChange()
         workspace(NSWorkspace.willSleepNotification)
+        workspace(NSWorkspace.didWakeNotification)
+        expect(
+            Fixture.commands.count == screenSleepCount && app.pendingTimer == nil,
+            "a background wake cannot restart the sleeping screen or duplicate off")
+        workspace(NSWorkspace.screensDidWakeNotification)
+        until { Fixture.commands.last == "wake 1900.000" }
+        expect(app.pendingTimer != nil, "screen wake resumes the solar schedule")
+
+        // A quick lid close and reopen can beat the helper's restore reply.
+        // Ignore the fixture's stale acknowledgement and recompute once.
+        Fixture.reply("DELAY")
+        workspace(NSWorkspace.screensDidSleepNotification)
+        until { Fixture.commands.last == "off" }
+        let pendingCount = Fixture.commands.count
+        workspace(NSWorkspace.screensDidWakeNotification)
+        workspace(NSWorkspace.didWakeNotification)
+        expect(
+            Fixture.commands.count == pendingCount && model.restoration == .restoring && model.kelvin == nil,
+            "wake waits for the matching sleep restore acknowledgement")
+        try! Data().write(to: Fixture.release)
+        until { Fixture.commands.last == "wake 1900.000" }
+        travel.onChange()
+        wait()
+        expect(
+            Fixture.commands.count == pendingCount + 1 && Fixture.commands.suffix(2) == ["off", "wake 1900.000"],
+            "duplicate wakes while restoring produce one immediate target")
+
+        workspace(NSWorkspace.screensDidSleepNotification)
+        until { model.restoration == .confirmed }
+        travel.fix(nil)
+        workspace(NSWorkspace.screensDidWakeNotification)
+        expect(Fixture.commands.last == "off" && model.kelvin == nil, "wake waits for a location")
+        travel.fix(0)
+        until { Fixture.commands.last == "wake 1900.000" }
+        expect(Fixture.commands.suffix(2) == ["off", "wake 1900.000"], "a late location still uses immediate warmth")
+
+        workspace(NSWorkspace.willSleepNotification)
+        until { model.restoration == .confirmed }
         TestClock.now = midnight.addingTimeInterval(12 * 3600)
         workspace(NSWorkspace.didWakeNotification)
         expect(
             model.kelvin == nil && model.phase == .daylight && Fixture.commands.last == "off",
             "wake after sunrise stays neutral")
 
+        // The helper logs the request before acknowledging it. Force the
+        // two events apart so a fast local reply cannot hide a UI race.
+        Fixture.reply("HOLD_TARGET")
         travel.fix(180)
-        wait()
-        expect(model.kelvin == 1900, "same clock, opposite longitude")
+        until { Fixture.commands.last == "1900.000" }
+        expect(model.kelvin == nil, "travel waits for a verified adjustment after daylight")
+        try! Data().write(to: Fixture.release)
+        until { model.kelvin == 1900 }
+        expect(model.kelvin == 1900 && Fixture.commands.last == "1900.000", "daylight wake clears before travel")
         NSScreen.mirrored = true
         system(NSApplication.didChangeScreenParametersNotification)
+        until { model.restoration == .confirmed }
         expect(model.kelvin == nil && Fixture.commands.last == "off", "mirroring stops adjustments")
         NSScreen.mirrored = false
         NSScreen.builtIn = false
@@ -243,13 +399,20 @@ struct Scenarios {
         expect(model.kelvin == nil && Fixture.commands.last == "off", "external-only display stays neutral")
         NSScreen.builtIn = true
         system(NSApplication.didChangeScreenParametersNotification)
+        until { model.restoration == .active }
         expect(Fixture.commands.last == "sync 1900.000", "built-in display returns")
         workspace(NSWorkspace.sessionDidResignActiveNotification)
         expect(Fixture.commands.last == "off", "inactive session restores")
         workspace(NSWorkspace.screensDidWakeNotification)
         expect(Fixture.commands.last == "off", "screen wake must not override inactive session")
         workspace(NSWorkspace.sessionDidBecomeActiveNotification)
-        expect(Fixture.commands.last == "sync 1900.000", "return to active session")
+        until { Fixture.commands.last == "wake 1900.000" }
+        expect(Fixture.commands.last == "wake 1900.000", "deferred screen wake survives session activation")
+        workspace(NSWorkspace.sessionDidResignActiveNotification)
+        until { model.restoration == .confirmed }
+        workspace(NSWorkspace.sessionDidBecomeActiveNotification)
+        until { Fixture.commands.last == "sync 1900.000" }
+        expect(Fixture.commands.last == "sync 1900.000", "session activation alone uses ordinary revalidation")
         workspace(NSWorkspace.sessionDidResignActiveNotification)
         workspace(NSWorkspace.willSleepNotification)
         workspace(NSWorkspace.didWakeNotification)
@@ -258,7 +421,22 @@ struct Scenarios {
         workspace(NSWorkspace.sessionDidBecomeActiveNotification)
         expect(Fixture.commands.last == "off", "session activation cannot override machine sleep")
         workspace(NSWorkspace.didWakeNotification)
-        expect(Fixture.commands.last == "sync 1900.000", "resume only after both blockers clear")
+        until { Fixture.commands.last == "wake 1900.000" }
+        expect(Fixture.commands.last == "wake 1900.000", "resume only after both blockers clear")
+
+        workspace(NSWorkspace.willSleepNotification)
+        until { model.restoration == .confirmed }
+        NSScreen.builtIn = false
+        TestClock.now = midnight.addingTimeInterval(6 * 3600 + 5)
+        workspace(NSWorkspace.didWakeNotification)
+        expect(Fixture.commands.last == "off", "wake waits for the built-in display")
+        TestClock.now.addTimeInterval(5)
+        NSScreen.builtIn = true
+        system(NSApplication.didChangeScreenParametersNotification)
+        until { Fixture.commands.last == "wake 5317.724" && model.kelvin != nil }
+        expect(
+            Fixture.commands.suffix(2) == ["off", "wake 5317.724"],
+            "late display recomputes the moving target when it becomes available")
 
         let changes = travel.refreshes
         system(.NSCalendarDayChanged)
@@ -291,12 +469,11 @@ struct Scenarios {
         updates = 0
         TestClock.now.addTimeInterval(5)
         travel.onChange()
-        until { Fixture.commands.last == "5317.724" }
-        wait()  // Keep the observation window open for the OK reply.
+        until { Fixture.commands.last == "5317.724" && app.tooltip == "Skymra · 5318 K" }
         expect(Fixture.commands.suffix(2) == ["5324.938", "5317.724"], "send both fractional steps")
         expect(
             model.kelvin == warm && updates == 0 && app.tooltip == "Skymra · 5318 K",
-            "unchanged readout skips panel publication, including after OK")
+            "unchanged readout skips panel publication, including after confirmation")
 
         // Change the clock between command and warning. Recomputing on WARN
         // would send another target and turn a moving fade into a reply loop.
@@ -346,10 +523,28 @@ struct Scenarios {
             slowTimer() && model.kelvin == nil && model.actionTitle == "Retry",
             "controller error cancels the outstanding ramp timer")
         model.action()
-        until { Fixture.commands.last == "5317.724" }
+        until { Fixture.commands.last == "5317.724" && model.kelvin == warm }
         expect(
             Fixture.commands.suffix(2) == ["retry", "5317.724"] && app.pendingTimer?.tolerance == 0,
             "Retry resumes the current ramp immediately")
+
+        Fixture.reply("HOLD_TARGET")
+        system(NSApplication.didChangeScreenParametersNotification)
+        until { model.restoration == .failed }
+        expect(
+            slowTimer() && model.kelvin == nil && model.actionTitle == "Retry" && model.message.contains("timed out")
+                && app.tooltip == "Skymra · Check display",
+            "a stalled adjustment clears the previous reading and pauses fade updates")
+        try! Data().write(to: Fixture.release)
+        until { Fixture.commands.last == "EOF" }
+        travel.onChange()
+        expect(model.restoration == .failed && model.kelvin == nil, "late success cannot clear the error latch")
+        model.action()
+        until { model.restoration == .active && model.kelvin == warm }
+        expect(
+            Fixture.commands.suffix(3) == ["sync 5317.724", "EOF", "5317.724"] && app.pendingTimer?.tolerance == 0,
+            "a fresh helper resumes the fade only after Retry")
+
         Fixture.reply("DELAY")
         model.enabled = false
         until { Fixture.commands.last == "off" }
@@ -367,24 +562,30 @@ struct Scenarios {
         expect(
             !travel.running && !prefs.bool(forKey: "enabled") && Fixture.commands.last == "off",
             "off persists and restores")
+        workspace(NSWorkspace.screensDidSleepNotification)
+        workspace(NSWorkspace.screensDidWakeNotification)
         workspace(NSWorkspace.didWakeNotification)
         expect(Fixture.commands.last == "off" && !travel.running, "wake cannot override off")
         model.enabled = true
-        until { Fixture.commands.last == "5317.724" }
-        expect(travel.running && model.kelvin == warm, "re-enable computes current ramp")
+        until { Fixture.commands.last == "5317.724" && model.kelvin == warm }
+        expect(
+            travel.running && model.kelvin == warm && Fixture.commands.last == "5317.724",
+            "wake while disabled does not change the next manual enable")
 
         // A re-enable while restoration is pending must recompute after the matching response.
         Fixture.reply("DELAY")
         model.enabled = false
         until { Fixture.commands.last == "off" }
+        workspace(NSWorkspace.screensDidWakeNotification)
         model.enabled = true
         wait()
         expect(
             Fixture.commands.last == "off" && model.restoration == .restoring,
             "warmth waits behind the pending restoration")
         try! Data().write(to: Fixture.release)
-        until { model.kelvin == warm }
+        until { model.kelvin == warm && Fixture.commands.last == "5317.724" }
         expect(model.restoration == .active && model.kelvin == warm, "re-enable resumes after restoration")
+        expect(Fixture.commands.suffix(2) == ["off", "5317.724"], "wake while disabling cannot bypass smoothing")
 
         // The safety timer still runs in continuous daylight or darkness.
         // Its internal deadline must never become a moving label in the menu.
@@ -426,7 +627,7 @@ struct Scenarios {
         model.night = 2200
         model.night = 2000
         model.evening = 3700
-        until { Fixture.commands.last == "2000.000" }
+        until { Fixture.commands.last == "2000.000" && model.kelvin == 2000 }
         expect(
             prefs.integer(forKey: "night") == 2000 && prefs.integer(forKey: "evening") == 3700,
             "debounced temperatures saved")
@@ -440,7 +641,7 @@ struct Scenarios {
         expect(model.message == "Test limit" && model.kelvin == 2700, "fallback warning")
         system(NSApplication.didChangeScreenParametersNotification)
         until { model.message.isEmpty }
-        expect(model.message.isEmpty && model.kelvin == 2000, "OK clears both warning and fallback reading")
+        expect(model.message.isEmpty && model.kelvin == 2000, "confirmation clears the warning and fallback reading")
         Fixture.reply("ERROR Test error\nWARN Delayed warning\nOK")
         system(NSApplication.didChangeScreenParametersNotification)
         until { Fixture.commands.last == "off" }
@@ -451,7 +652,7 @@ struct Scenarios {
         system(NSApplication.didChangeScreenParametersNotification)
         expect(Fixture.commands.count == stoppedCount, "automatic refresh cannot resume after failure")
         model.action()
-        until { Fixture.commands.last == "2000.000" }
+        until { Fixture.commands.last == "2000.000" && model.kelvin == 2000 }
         expect(
             Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.kelvin == 2000 && model.message.isEmpty,
             "explicit retry restores target")
@@ -464,15 +665,14 @@ struct Scenarios {
         expect(
             app.tooltip == "Skymra · Check display" && model.detail != "Display settings restored",
             "no success presentation on timeout")
-        let missing = Fixture.rawCommands.last
         model.action()
-        until { model.restoration == .confirmed }
+        until { model.restoration == .idle && Fixture.commands.last == "EOF" }
         expect(
             model.message.isEmpty && !model.enabled && model.displayLabel == "Off",
             "retry while disabled restores without warming")
         expect(
-            Fixture.rawCommands.last != missing && Fixture.commands.suffix(2) == ["retry", "off"],
-            "retry requests a fresh acknowledgement")
+            Fixture.commands.suffix(2) == ["off", "EOF"],
+            "retry requires a fresh helper after an unresponsive worker")
         model.enabled = true
         until { Fixture.commands.last == "2000.000" }
 
@@ -480,13 +680,12 @@ struct Scenarios {
         model.enabled = false
         until { model.restoration == .failed }
         try! Data().write(to: Fixture.release)
-        until { !FileManager.default.fileExists(atPath: Fixture.release.path) }
-        wait(0.12)
+        until { Fixture.commands.last == "EOF" }
         expect(
             model.restoration == .failed && model.message.contains("timed out"),
             "matching success after the deadline cannot silently clear the failure")
         model.enabled = true
-        until { Fixture.commands.last == "2000.000" }
+        until { Fixture.commands.last == "2000.000" && model.restoration == .active }
         expect(model.restoration == .active, "explicit re-enable verifies recovery then warms")
 
         Fixture.reply("FAIL_OFF")
@@ -561,12 +760,18 @@ struct Scenarios {
         try! Data().write(to: Fixture.release)
         until { model.message == "Display restore conflict" && model.restoration == .failed }
         expect(model.actionTitle == "Retry" && model.kelvin == nil, "final helper conflict stays actionable")
+        try! Data().write(to: Fixture.readyHold)
         model.action()
-        until { Fixture.commands.last == "2000.000" && model.restoration == .active }
+        workspace(NSWorkspace.screensDidWakeNotification)
         expect(
-            Fixture.commands.suffix(2) == ["sync 2000.000", "2000.000"]
+            Fixture.commands.last == "sync 2000.000" && model.restoration == .restoring && model.kelvin == nil,
+            "wake waits for the new helper's startup recovery")
+        try! FileManager.default.removeItem(at: Fixture.readyHold)
+        until { Fixture.commands.last == "wake 2000.000" && model.restoration == .active }
+        expect(
+            Fixture.commands.suffix(2) == ["sync 2000.000", "wake 2000.000"]
                 && Fixture.commands.filter { $0 == "RESTORE" }.count == 2,
-            "deliberate helper exit after READY skips automatic recovery")
+            "deliberate exit skips automatic recovery and deferred wake runs after READY")
 
         // Quit before the preferences debounce or next run-loop turn.
         model.evening = 4100
@@ -579,6 +784,7 @@ struct Scenarios {
         expect(!prefs.bool(forKey: "enabled"), "quit preserves an immediate disable")
         until { Fixture.commands.last == "EOF" }
         expect(Fixture.commands.last == "EOF" && !travel.running, "quit closes input and stops travel")
+        targetAcknowledgements()
         print("\(checks) offline controller checks, \(failures) failures")
         if failures > 0 { exit(1) }
     }

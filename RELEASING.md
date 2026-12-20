@@ -6,15 +6,14 @@ Use a clean checkout of the reviewed commit on an Apple silicon Mac with full Xc
 
 - Commit the intended `CFBundleShortVersionString` in `Info.plist`. Fetch tags and check GitHub Releases, including drafts. Stop if that version already exists. Create the tag only after verification.
 - Check GitHub Actions for the exact commit. For feature and major releases, record an independent AI review and resolution of findings. Review patches according to risk. See [AGENTS.md](AGENTS.md).
-- Set up linting once with `./Tools/quality.sh setup`. Run `python3 Tests/ReleaseTests.py` for offline packaging checks. The tests use doubles for Apple services.
+- Set up linting once with `./Tools/quality.sh setup`. Run `python3 Tests/ReleaseTests.py` for offline packaging checks with simulated Apple services. Run `./Tools/test-packaging.sh` to build two disposable copies in parallel, verify the extracted app and confirm that a signed copy missing its location entitlement fails validation.
 - Use an existing Apple Development signing identity and an Xcode account with access to the same team's Developer ID Application certificate. The team ID is the ten-character Apple developer team identifier. Use the highest prior build number across release and local builds, including other build machines.
 
 ## 2. Prepare locally
 
-Run from the repository root. Replace the three placeholders with local values. In this release shell, keep the workspace private (0700) and use the standard file mask for the app so other accounts can run it from Applications.
+Run from the repository root. Replace the three placeholders with local values. Both `prepare` and `submit` require a clean checkout and check for the release tag locally and on `origin`. If Git cannot confirm that the remote tag is unused, the command stops.
 
 ```sh
-umask 022
 team="TEAM_ID"
 last_build="PREVIOUS_BUILD_NUMBER"
 SIGN_IDENTITY="APPLE_DEVELOPMENT_IDENTITY" python3 Tools/release.py prepare "$team" --last-build "$last_build"
@@ -23,9 +22,9 @@ work="$HOME/Library/Developer/Skymra/Releases/$version"
 cat "$work/release.json"
 ```
 
-Preparation exports the Git commit into a temporary directory, runs linting and offline tests, then calls `build.sh`. The build counter also accounts for the local cache and home Applications installation. The app is archived with its development signature. No installation or Apple submission occurs in this step.
+Preparation reserves one private directory (0700) per version across all worktrees for this Mac account. It exports the Git commit into a temporary directory, runs linting and offline tests, then calls `build.sh`. The counter starts from the higher of `--last-build` and this checkout’s ignored `build-number.txt`. The build also checks the local cache and installed copies. The app is archived with its development signature. No installation or Apple submission occurs in this step.
 
-Check the recorded commit, team, marketing version and build. Keep the directory for the entire release. If preparation fails before submission, move the failed work aside before preparing again. Preserve the highest build number.
+Check the recorded commit, team, marketing version and build. Use the original directory for both `submit` and `finish`. If it already exists, inspect it before continuing. Only move aside a failed preparation after confirming that no submission was attempted. Preserve the highest build number.
 
 ## 3. Submit to Apple and retrieve the result
 
@@ -38,11 +37,9 @@ python3 Tools/release.py finish "$work"
 
 If Apple is processing the submission, `finish` exits with code 75. Retry **only finish** later from the same commit. A submission marker blocks duplicate uploads even after a connection error. Check the archive in Xcode and confirm the submission state with Apple before any recovery. Investigate rejections before preparing a corrected build.
 
-The tool verifies the accepted app and the copy extracted from its ZIP. Checks cover the identifier, version, build, arm64 executable, license, team, hardened runtime, signed location entitlement, usage descriptions and reduced location accuracy. The final app must have a timestamped Developer ID signature, a valid stapled ticket, passing Gatekeeper and distribution assessments, and the same code directory hash after extraction. The script creates no GitHub release. Check the ZIP permissions before publishing. The app directories and executable should be 0755 and data files 0644.
+The tool verifies the accepted app and the copy extracted from its ZIP. Checks cover the identifier, version, build, arm64 executable, license, team, hardened runtime, signed location entitlement, usage descriptions and reduced location accuracy. The final app must have a timestamped Developer ID signature, a valid stapled ticket, passing Gatekeeper and distribution assessments, and the same code directory hash after extraction. The script creates no GitHub release.
 
-```sh
-zipinfo -l "$work/assets/Skymra-$version-arm64.zip"
-```
+`finish` sets 0755 on app directories and the executable and 0644 on data files in the temporary export, even with `umask 077`. It compares every exported file with its extracted copy. Both `finish` and `verify` check the exact bundle layout, file types and permissions in the ZIP and after extraction. When adding a resource, update `BUNDLE_MODES` in [Tools/release.py](Tools/release.py) and the [offline fixtures](Tests/ReleaseTests.py).
 
 ## 4. Check the approved app on a test Mac
 

@@ -14,6 +14,13 @@ final class Brightness {
     static let range = "BlueLightReductionCCTRange"
     static let mapping = "ColorAdaptationModeMapping"
 
+    private static func matches(_ cls: NSObject.Type, _ method: String, _ signature: String) -> Bool {
+        guard let m = DisplayPlatform.method(cls, method),
+            let t = method_getTypeEncoding(m)
+        else { return false }
+        return String(cString: t) == signature
+    }
+
     init() throws {
         let v = DisplayPlatform.version
         guard v.majorVersion == 27,
@@ -23,13 +30,8 @@ final class Brightness {
             guard let cls = DisplayPlatform.resolve(name) as? NSObject.Type else {
                 throw DisplayIssue("Missing " + name)
             }
-            for (method, signature) in methods {
-                guard let m = DisplayPlatform.method(cls, method),
-                    let t = method_getTypeEncoding(m), String(cString: t) == signature
-                else {
-                    throw DisplayIssue(
-                        "Unsupported CoreBrightness interface \(name).\(method) Display control suspended.")
-                }
+            for (method, signature) in methods where !Self.matches(cls, method, signature) {
+                throw DisplayIssue("Unsupported CoreBrightness interface \(name).\(method) Display control suspended.")
             }
             return cls.init()
         }
@@ -61,6 +63,27 @@ final class Brightness {
         }
     }
 
+    // Keep recovery and the ordinary off switch usable if this selector changes.
+    private static let sessionMethod = "setEnabled:withOption:"
+    func checkSessionSupport() throws {
+        guard Self.matches(type(of: blue), Self.sessionMethod, "B24@0:8B16i20") else {
+            throw DisplayIssue(
+                "Unsupported CoreBrightness interface CBBlueLightClient.\(Self.sessionMethod) Display control suspended."
+            )
+        }
+    }
+
+    func enableSession() throws {
+        try checkSessionSupport()
+        let s = NSSelectorFromString(Self.sessionMethod)
+        typealias Fn = @convention(c) (AnyObject, Selector, Bool, Int32) -> Bool
+        // On macOS 27.3 the default manual override fades out at 07:00 even
+        // with scheduling off. Option 1 requests a session without that timer.
+        guard unsafeBitCast(blue.method(for: s), to: Fn.self)(blue, s, true, 1) else {
+            throw DisplayIssue("macOS could not start Skymra's Night Shift session.")
+        }
+    }
+
     func setMode(_ mode: Int, _ seconds: Float) throws {
         let s = NSSelectorFromString("setMode:withPeriod:")
         typealias Fn = @convention(c) (AnyObject, Selector, UInt, Float) -> Bool
@@ -82,9 +105,13 @@ final class Brightness {
         let enabled: Bool
         let mode: Int
         let available: Bool
+        let override: Int?
+        let hasTimestamp: Bool
+
+        var controlled: Bool { available && enabled && mode == 0 && override == 2 }
     }
 
-    // Sample all three values in a single trip to CoreBrightness. A changed
+    // Sample all values in a single trip to CoreBrightness. A changed
     // enum or malformed flag must not be interpreted as a valid toggle.
     static func flag(_ value: Any?) -> Bool? {
         guard let n = value as? NSNumber, n == 0 || n == 1 else { return nil }
@@ -96,13 +123,15 @@ final class Brightness {
             let mode = status["BlueReductionMode"] as? Int, mode >= 0,
             let available = Self.flag(status["BlueReductionAvailable"])
         else { return nil }
-        return NightStatus(enabled: on, mode: mode, available: available)
+        // The option passed to the setter and the returned state are distinct.
+        // Older versions used the timed override. Recovery can still inspect it.
+        let session = status["BlueLightReductionAlgoOverride"] as? Int
+        return NightStatus(
+            enabled: on, mode: mode, available: available, override: session,
+            hasTimestamp: status["BlueLightReductionAlgoOverrideTimestamp"] != nil)
     }
     var nightOn: Bool? { nightStatus?.enabled }
-    var controlled: Bool {
-        guard let state = nightStatus else { return false }
-        return state.available && state.enabled && state.mode == 0
-    }
+    var controlled: Bool { nightStatus?.controlled == true }
     var toneOn: Bool? { Self.flag(get("ColorAdaptationEnabled")) }
     var white: (Double, Double)? {
         guard let ramp = get("ColorRamp") as? [String: Any],
@@ -149,7 +178,7 @@ struct Baseline: Codable, Equatable {
 
     /// Reads and validates the display schema even during an active override.
     /// Use `capture` to require an idle display before starting a session.
-    static func read(_ cb: Brightness, requireWhite: Bool = true) throws -> Snapshot {
+    static func read(_ cb: Brightness, requireWhite: Bool = true, waking: Bool = false) throws -> Snapshot {
         guard let night = cb.nightStatus else { throw DisplayIssue("Cannot read Night Shift status.") }
         guard let range = cb.get(Brightness.range) as? [Float],
             let target = cb.get(Brightness.target) as? [String: Any],
@@ -167,7 +196,13 @@ struct Baseline: Codable, Equatable {
             let lab = cb.get("LabShift") as? [String: Float],
             let toneEnabled = cb.toneOn
         else { throw DisplayIssue("Cannot read True Tone settings.") }
-        guard !requireWhite || cb.white != nil else { throw DisplayIssue("Cannot read the display white point.") }
+        if requireWhite && cb.white == nil {
+            guard waking else { throw DisplayIssue("Cannot read the display white point.") }
+            // Re-read the whole baseline after the wait. Other settings
+            // could have changed while the sensor was coming online.
+            DisplayPlatform.settle(80_000)
+            return try read(cb)
+        }
         let snapshot = Baseline(
             range: range, mode: mode, mapping: mapping, lab: lab,
             toneEnabled: toneEnabled, temperature: temperature,
@@ -178,8 +213,8 @@ struct Baseline: Codable, Equatable {
 
     /// Requires Night Shift to be off with zero strength. During restore verification,
     /// a new user schedule or a change in availability may remain in effect.
-    static func capture(_ cb: Brightness, verifying: Bool = false) throws -> Baseline {
-        let state = try read(cb)
+    static func capture(_ cb: Brightness, verifying: Bool = false, waking: Bool = false) throws -> Baseline {
+        let state = try read(cb, waking: waking)
         guard verifying || state.night.available else {
             throw DisplayIssue("Night Shift unavailable in the current display preset.")
         }
@@ -202,7 +237,7 @@ struct Baseline: Codable, Equatable {
             if selected == mode, mode == 2 || mode == 3 {
                 let alternate = mode == 2 ? 3 : 2
                 claim.record { $0.mode = alternate }
-                try cb.setMode(alternate, 0.1)
+                try cb.setMode(alternate, DisplayTransition.mappingSwitch)
                 selected = try claim.settle(120000, cb, saved: self).settings.mode
             }
             claim.record { $0.mapping = mapping }
@@ -210,7 +245,7 @@ struct Baseline: Codable, Equatable {
         }
         if selected != mode {
             claim.record { $0.mode = mode }
-            try cb.setMode(mode, 0.2)
+            try cb.setMode(mode, DisplayTransition.mappingRestore)
             try claim.settle(250000, cb, saved: self)
         }
     }

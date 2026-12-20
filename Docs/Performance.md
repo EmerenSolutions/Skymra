@@ -2,9 +2,40 @@
 
 Skymra runs two processes. The menu app calculates the schedule and the engine controls the display. Compare their combined cost during the same phase, with the same power source and display configuration. A steady daytime interval and a changing nighttime target have different workloads.
 
-## Release observations
+## Morning fade and daylight
 
-The verified [0.4.2 (22) download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) contains 1,085,479 bytes of regular files after extraction. Normal scheduling on this version has not yet been measured.
+On 2026-12-20 an M5 Pro MacBook Pro running macOS 27.3 (26C62) used its built-in display on external power. The menu was closed and location was already available. Each row gives the median of three 90-second runs with the menu app and engine continuously present. CPU is a percentage of one core. Wakeups and writes are totals per run.
+
+| Workload | Build | CPU | Peak sampled footprint | Interrupt wakeups | Disk bytes written |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Morning fade | 0.4.2 (22) | 0.0196% | 17.95 MiB | 22 | 0 |
+| Morning fade | [Source build 25](https://github.com/EmerenSolutions/Skymra/commit/36eeefa15f4e1576ab5bf03c595125d8f94c7288) | 0.0454% | 18.64 MiB | 22 | 0 |
+| Daylight after launch | 0.4.2 (22) | 0.0002% | 15.97 MiB | 2 | 0 |
+| Daylight after launch | Source build 25 | 0.0005% | 17.06 MiB | 4 | 0 |
+| Daylight after the fade | Source build 25 | 0.0000% | 18.92 MiB | 0 | 0 |
+
+Build 22 came from the release archive before distribution signing, so both versions could use the same local signing identity and existing location permission. Build 25 contained 1,160,290 bytes of regular files. These measurements describe one Mac and do not predict battery life.
+
+The fade series ran at different points in the same morning. Build 25 used about 23 milliseconds more CPU time per 90 seconds. In three additional samples the median CPU split was 0.0133% for the menu and 0.0312% for the engine. Build 25 checks ownership before an adjustment, reads back the result and confirms each request. These checks help protect manual display changes. The samples cannot isolate the cost of each change.
+
+After launch in daylight, the CPU difference was under a millisecond per run. The last row shows what happened when the app stayed open through the fade. Zero means no measured counter change during those windows. Longer solar and location checks fall outside these short samples.
+
+## Live recovery checks
+
+Build 25 restored the recorded settings in four cases on the same Mac.
+
+- Off at 3400 K.
+- Closure of the helper's command pipe at 2500 K.
+- Interruption of the helper after a 3400 K wake command, followed by `--recover-if-owned`.
+- Automatic restoration at daylight after the live morning fade.
+
+An independent readback compared Night Shift, the target and range, transition settings, True Tone, mapping and Lab values. No recovery journal or conflict marker remained.
+
+The wake command exercised the helper directly. Physical sleep and wake, the 07:00 system cutoff and the location prompt on a fresh account remain unverified for this build. No physical color measurements were taken.
+
+## Earlier observations
+
+The verified [0.4.2 (22) download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) contains 1,085,479 bytes of regular files after extraction.
 
 | Build | Extracted app | Observed workload | Mean CPU (% of one core) | Peak sampled footprint | Interrupt wakeups |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -27,6 +58,6 @@ for trial in 1 2 3; do
 done
 ```
 
-For a source install use `app="$HOME/Applications/Skymra.app"`. The [sampler](../Tests/performance.c) reads process counters every five seconds. It never launches Skymra or accesses the location, display settings or journal. It rejects missing, additional or restarted processes. Discard interrupted runs or ones that cross a phase boundary. Repeat separately for a steady phase and a fade.
+For a source install use `app="$HOME/Applications/Skymra.app"`. The [sampler](../Tests/performance.c) reads process counters every five seconds. It never launches Skymra or accesses the location, display settings or journal. It rejects missing, additional or restarted processes, decreasing counters, sleep and sampling delays of one second or more. Discard runs that change power source or cross a phase boundary. Repeat separately for a steady phase and a fade.
 
-Compare the medians of the three runs for each workload. CPU includes user and kernel time. Footprint is the largest sampled sum of both processes. Write and wakeup counts are totals for each interval. Shared macOS services and the display's power use are outside these counters.
+Compare the medians of the three runs for each workload. CPU includes user and kernel time. `cpu_pct_one_core` combines both processes. The `menu_` and `engine_` fields show how they split that total. Footprint is the largest sampled sum of both processes. Write and wakeup counts are totals for each interval. Shared macOS services and the display's power use are outside these counters.

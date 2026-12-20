@@ -1,7 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-cache="$HOME/Library/Caches/io.emeren.skymra"
+if [[ $# == 0 ]]; then
+    cache="$HOME/Library/Caches/io.emeren.skymra"
+    identity="${SIGN_IDENTITY:--}"
+elif [[ $# == 2 && "$1" == --ci && -d "$2" ]]; then
+    # Disposable packaging fixtures never consult real installs or identities.
+    cache="$2"
+    identity=-
+else
+    echo "Usage: ./build.sh [--ci temporary-directory]" >&2
+    exit 2
+fi
 mkdir -p "$cache"
 work=$(mktemp -d "$cache/build.XXXXXX")
 app="$work/Skymra.app"
@@ -22,19 +32,28 @@ take_build_number() {
     [[ "$1" =~ ^[0-9]{1,9}$ ]] || { echo "Invalid build number in $2" >&2; exit 1; }
     if (( 10#$1 > last )); then last=$((10#$1)); fi
 }
-installed="$HOME/Applications/Skymra.app/Contents/Info.plist"
-if [[ -f "$installed" ]]; then
-    take_build_number "$(plutil -extract CFBundleVersion raw "$installed")" "$installed"
+counters=("$cache/build-number.txt")
+if [[ $# == 0 ]]; then
+    counters+=(build-number.txt)
+    for installed in "$HOME/Applications/Skymra.app" /Applications/Skymra.app; do
+        if [[ -f "$installed/Contents/Info.plist" ]]; then
+            take_build_number "$(plutil -extract CFBundleVersion raw "$installed/Contents/Info.plist")" "$installed"
+        fi
+    done
 fi
-for counter in build-number.txt "$cache/build-number.txt"; do
+for counter in "${counters[@]}"; do
     if [[ -f "$counter" ]]; then take_build_number "$(cat "$counter")" "$counter"; fi
 done
+(( last < 999999999 )) || { echo "Build counter exhausted" >&2; exit 1; }
 num=$((last + 1))
 plutil -replace CFBundleVersion -string "$num" "$app/Contents/Info.plist"
 codesign --force --timestamp=none --options runtime --entitlements Skymra.entitlements \
-    --sign "${SIGN_IDENTITY:--}" "$app"
+    --sign "$identity" "$app"
 codesign --verify --strict "$app"
 bash Tools/check-location.sh "$app"
-echo "$num" > "$cache/build-number.txt"
-echo "$num" > build-number.txt
+for counter in "${counters[@]}"; do
+    temporary=$(mktemp "$counter.XXXXXX")
+    echo "$num" > "$temporary"
+    mv "$temporary" "$counter"
+done
 echo "$app"

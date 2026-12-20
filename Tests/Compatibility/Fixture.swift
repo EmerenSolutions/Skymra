@@ -10,13 +10,28 @@ enum Fixture {
         .appendingPathComponent("state", isDirectory: true)
     static let build = ProcessInfo.processInfo.environment["TEST_OS_BUILD"]
 
+    static var delays: [UInt32] = []
     static let fault = CommandLine.arguments[1]
     static let version = OperatingSystemVersion(
         majorVersion: fault == "old" ? 26 : (fault == "new" ? 28 : 27), minorVersion: 3, patchVersion: 0
     )
     static func load() -> Bool { fault != "framework" }
     static func night(_ enabled: Bool, mode: Int = 0, available: Bool = true) -> [String: Any] {
-        ["BlueReductionEnabled": enabled, "BlueReductionMode": mode, "BlueReductionAvailable": available]
+        [
+            "BlueReductionEnabled": enabled, "BlueReductionMode": mode, "BlueReductionAvailable": available,
+            "BlueLightReductionAlgoOverride": enabled ? 2 : 0,
+        ]
+    }
+
+    static func factor(_ enabled: Bool, fade: Float = -1) -> [String: Float] {
+        ["BlueLightReductionFactorValue": enabled ? 1 : 0, "BlueLightReductionFactorFadePeriod": fade]
+    }
+
+    /// Night Shift normally changes the factor as a side effect of its setter.
+    /// Keep external changes and every captured crash state consistent too.
+    static func setNightStatus(_ status: [String: Any]) {
+        values["CBBlueReductionStatus"] = status
+        values[Brightness.factor] = factor(nightOn)
     }
 
     // Only the three local NSObject subclasses can ever reach dynamic dispatch.
@@ -30,8 +45,8 @@ enum Fixture {
     static func method(_ cls: NSObject.Type, _ name: String) -> Method? {
         guard let client = clients.first(where: { $0.value == cls }) else { fatalError("Unknown client") }
         let operation = client.key + "." + name
-        if fault == "missing-" + operation { return nil }
-        let selector = fault == "changed-" + operation ? "description" : name
+        if CommandLine.arguments.contains("missing-" + operation) { return nil }
+        let selector = CommandLine.arguments.contains("changed-" + operation) ? "description" : name
         return class_getInstanceMethod(cls, NSSelectorFromString(selector))
     }
 
@@ -48,10 +63,7 @@ enum Fixture {
                 "BlueLightReductionCCTTargetPeriod": Float(-1),
                 "BlueLightReductionCCTTargetCommit": false,
             ] as [String: Any],
-            Brightness.factor: [
-                "BlueLightReductionFactorValue": Float(0),
-                "BlueLightReductionFactorFadePeriod": Float(0),
-            ],
+            Brightness.factor: factor(false, fade: 0),
             "ColorRamp": ["ColorRampWhitePointTarget": [0.46, 0.41]],
         ]
         if fault == "live-tone" { values["ColorAdaptationEnabled"] = false }
@@ -79,8 +91,10 @@ enum Fixture {
             var target = values[Brightness.target] as! [String: Any]
             target["BlueLightReductionCCTTargetValue"] = Float.infinity
             values[Brightness.target] = target
-        case "active", "foreign":
-            values["CBBlueReductionStatus"] = night(true)
+        case "active", "foreign", "timed-active":
+            var status = night(true)
+            if fault == "timed-active" { status["BlueLightReductionAlgoOverride"] = 4 }
+            values["CBBlueReductionStatus"] = status
             values[Brightness.range] = Engine.span
             values["ColorAdaptationEnabled"] = false
             values[Brightness.target] =
@@ -89,14 +103,11 @@ enum Fixture {
                     "BlueLightReductionCCTTargetPeriod": Float(2),
                     "BlueLightReductionCCTTargetCommit": false,
                 ] as [String: Any]
-            values[Brightness.factor] = [
-                "BlueLightReductionFactorValue": Float(1),
-                "BlueLightReductionFactorFadePeriod": Float(-1),
-            ]
+            values[Brightness.factor] = factor(true)
         case "bad-range": values[Brightness.range] = [Float(2700), 6500]
         case "bad-mapping": values[Brightness.mapping] = [1: Float(0), 2: 0.4]
         case "bad-white": values["ColorRamp"] = ["ColorRampWhitePointTarget": [0.9, 0.9]]
-        case "bounded-lab": values["ColorRamp"] = ["ColorRampWhitePointTarget": [0.537, 0.429]]
+        case "bounded-lab", "wake-bounded": values["ColorRamp"] = ["ColorRampWhitePointTarget": [0.537, 0.429]]
         default: break
         }
         return values
@@ -107,6 +118,13 @@ enum Fixture {
     static var injected = false
     static var fallback = false
     static var activeTargets: [Float] = []
+    static var modePeriods: [Float] = []
+    static var initialTarget: Float?
+    static var targetWrites = 0
+    static var targetReads = 0
+    static var sessionReads = 0
+    static var factorReads = 0
+    static var whiteReads = 0
     static var labWrites = 0
     static var restoreReads = 0
     static var journalExists: Bool { FileManager.default.fileExists(atPath: Engine.journal.path) }
@@ -119,6 +137,7 @@ enum Fixture {
     /// Mock writes settle immediately. Inject once at the same boundaries
     /// where another client could take control during the real wait.
     static func settle(_ microseconds: UInt32) {
+        delays.append(microseconds)
         guard fault.hasPrefix("race-"), edit == nil, !nightOn else { return }
         switch (fault, microseconds) {
         case ("race-acquire", 100_000), ("race-acquire-target", 100_000),
@@ -154,7 +173,7 @@ enum Fixture {
         switch fault {
         case "race-acquire", "race-rejected":
             precondition(activeTargets.isEmpty && !nightOn)
-            values["CBBlueReductionStatus"] = night(true)
+            setNightStatus(night(true))
         case "race-acquire-target", "race-restore-target": editTarget()
         case "race-restore":
             precondition(!activeTargets.isEmpty)
@@ -179,7 +198,7 @@ enum Fixture {
         let before = values
         switch fault {
         case "live-target": editTarget()
-        case "live-schedule": values["CBBlueReductionStatus"] = night(true, mode: 1)
+        case "live-schedule": setNightStatus(night(true, mode: 1))
         case "live-tone": values["ColorAdaptationEnabled"] = true
         case "live-lab": values["LabShift"] = ["a": Float(9.125), "b": Float(-1)]
         case "live-mapping":
@@ -197,6 +216,35 @@ enum Fixture {
 
     static func read(_ key: String) -> AnyObject? {
         editIfRequested()
+        if key == Brightness.factor, nightOn {
+            switch fault {
+            case "stuck-factor", "wake-stuck-factor":
+                injected = true
+                return factor(false) as NSDictionary
+            case "delayed-factor", "wake-delayed-factor", "wake-slow":
+                factorReads += 1
+                if factorReads <= (fault == "wake-slow" ? 3 : 2) { return factor(false) as NSDictionary }
+            case "update-factor" where !activeTargets.isEmpty:
+                // The first read verifies the requested target. The second
+                // belongs to the extra check after a macOS update.
+                factorReads += 1
+                if factorReads == 2 { injected = true; return factor(false) as NSDictionary }
+            default: break
+            }
+        }
+        if fault == "wake-slow", key == "CBBlueReductionStatus", nightOn, sessionReads < 3 {
+            sessionReads += 1
+            return night(false) as NSDictionary
+        }
+        if fault == "wake-slow", key == "ColorRamp", whiteReads < 2 {
+            whiteReads += 1
+            if whiteReads == 2 { return nil }  // First wake read, after the startup compatibility check.
+        }
+        // The range preflight also reads the target before its first write.
+        if fault == "wake-delayed", key == Brightness.target, targetWrites > 0, targetReads == 0 {
+            targetReads += 1
+            return original[key] as AnyObject?
+        }
         // At an evening target only post-update verification reads active
         // white. Ownership checks also read strength, so it cannot distinguish
         // the additional apply check from an ordinary restore preflight.
@@ -295,14 +343,13 @@ enum Fixture {
             injected = true
             return false
         }
-        values[key] = value
+        if key == "CBBlueReductionStatus" {
+            setNightStatus(value as! [String: Any])
+        } else {
+            values[key] = value
+        }
+        if key == Brightness.target { targetWrites += 1 }
         if fault.hasPrefix("trace") {
-            if key == "CBBlueReductionStatus" {
-                values[Brightness.factor] = [
-                    "BlueLightReductionFactorValue": nightOn ? Float(1) : Float(0),
-                    "BlueLightReductionFactorFadePeriod": Float(-1),
-                ]
-            }
             record("step-\(writes).plist", includeJournal: true)
         }
         if nightOn, key == "LabShift" { labWrites += 1 }
@@ -335,19 +382,185 @@ final class MockProperties: NSObject {
 
 final class MockNight: NSObject {
     @objc(setEnabled:) func enable(_ on: Bool) -> Bool {
-        Fixture.write("CBBlueReductionStatus", Fixture.night(on))
+        precondition(!on, "Default manual warmth would expire at 07:00")
+        return Fixture.write("CBBlueReductionStatus", Fixture.night(false))
+    }
+
+    @objc(setEnabled:withOption:) func enable(_ on: Bool, option: Int32) -> Bool {
+        precondition(on && option == 1, "Use the session option only when acquiring warmth")
+        if Fixture.fault.hasPrefix("wake-") {
+            let target = Fixture.values[Brightness.target] as! [String: Any]
+            precondition(target["BlueLightReductionCCTTargetPeriod"] as? Float == 0)
+            Fixture.initialTarget = target["BlueLightReductionCCTTargetValue"] as? Float
+            precondition(Fixture.initialTarget != 6500, "Wake enabled Night Shift at neutral")
+        }
+        var status = Fixture.night(true)
+        switch Fixture.fault {
+        case "timed-override": status["BlueLightReductionAlgoOverride"] = 4
+        case "unsupported-override": status["BlueLightReductionAlgoOverride"] = 99
+        case "unknown-override": status.removeValue(forKey: "BlueLightReductionAlgoOverride")
+        case "timestamped-override": status["BlueLightReductionAlgoOverrideTimestamp"] = Date()
+        default: return Fixture.write("CBBlueReductionStatus", status)
+        }
+        Fixture.injected = true
+        return Fixture.write("CBBlueReductionStatus", status)
     }
 }
 
 final class MockTone: NSObject {
     @objc(setEnabled:) func enable(_ on: Bool) -> Bool { Fixture.write("ColorAdaptationEnabled", on) }
     @objc(setMode:withPeriod:) func change(_ mode: UInt, _ seconds: Float) -> Bool {
-        Fixture.write("ColorAdaptationMode", Int(mode))
+        Fixture.modePeriods.append(seconds)
+        return Fixture.write("ColorAdaptationMode", Int(mode))
     }
 }
 
 @main
 struct Compatibility {
+    static func wakeSteps() throws {
+        let engine = try Engine()
+        defer { try? engine.restore() }
+        let bounded = Fixture.fault == "wake-bounded"
+        let deep = bounded || Fixture.fault == "wake-deep"
+        let kelvin = bounded ? 2100.0 : (deep ? 1900.0 : 3375.25)
+        try engine.apply(kelvin, reason: .wake)
+        precondition(Fixture.initialTarget == Float(kelvin) && engine.cb.controlled)
+        precondition(Fixture.targetWrites == 1, "Wake repeated a preloaded target")
+        let expectedDelays: [String: [UInt32]] = [
+            "wake-delayed": [120000],
+            "wake-slow": [80000, 150000, 80000, 160000],
+        ]
+        precondition(Fixture.delays == (expectedDelays[Fixture.fault] ?? []))
+        precondition(Fixture.modePeriods == (deep ? [0, 0] : []))
+        let state = try Baseline.read(engine.cb)
+        precondition(state.factor == 1 && state.settings.temperature == Float(kelvin) && state.settings.period == 0)
+        if deep {
+            precondition(state.settings.toneEnabled && state.settings.mapping[state.settings.mode] == 0.45)
+        }
+        let writes = Fixture.writes
+        try engine.apply(kelvin, reason: .wake)
+        precondition(Fixture.writes == writes, "Duplicate wake restarted the display")
+        // At the safety limit request a slightly warmer target. A cooler
+        // target could legitimately reduce strength and trigger a Lab write.
+        let following = bounded ? 2099 : kelvin + 1
+        try engine.apply(following)
+        let next = try Baseline.read(engine.cb)
+        precondition(next.settings.temperature == Float(following))
+        precondition(next.settings.period == 4.8, "Wake disabled the following scheduled fade")
+        if bounded {
+            precondition(
+                next.settings.mapping[next.settings.mode] == 0.45 && Fixture.labWrites == 1,
+                "The first scheduled step increased warmth beyond the white-point limit")
+        }
+        try engine.restore()
+        precondition(!Fixture.journalExists && NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original))
+    }
+
+    /// The enabled flag can arrive before full strength. Both application
+    /// paths must wait for the third sample without replaying the setter.
+    static func delayedFactor() throws {
+        let engine = try Engine()
+        defer { try? engine.restore() }
+        let waking = Fixture.fault == "wake-delayed-factor"
+        try engine.apply(3400, reason: waking ? .wake : .schedule)
+        let expected: [UInt32] = waking ? [150_000, 80_000] : [100_000, 120_000, 150_000, 80_000, 160_000]
+        guard Fixture.factorReads >= 3, Fixture.delays == expected,
+            Fixture.targetWrites == (waking ? 1 : 2)
+        else { throw DisplayIssue("Premature strength acknowledgement or unexpected waits: \(Fixture.delays)") }
+        let state = try Baseline.read(engine.cb)
+        precondition(state.factor == 1 && state.settings.temperature == 3400)
+        precondition(state.settings.period == (waking ? 0 : 2))
+        try engine.restore()
+        precondition(!Fixture.journalExists && NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original))
+    }
+
+    static func sessionSteps() throws {
+        let engine = try Engine()
+        defer { try? engine.restore() }
+        try engine.apply(3000)
+        let writes = Fixture.writes
+        try engine.apply(3000, reason: .wake)
+        precondition(Fixture.writes == writes, "An intact wake should leave the display alone")
+        var sleeping = Fixture.night(true)
+        sleeping["BlueLightReductionAlgoOverrideTimestamp"] = Date()
+        Fixture.setNightStatus(sleeping)
+        try engine.apply(3005)  // A fade step in flight when the screen goes to sleep.
+        precondition(engine.cb.controlled, "Sleep timestamp mistaken for a timed override")
+        Fixture.setNightStatus(Fixture.night(false))
+        try engine.apply(3010, reason: .wake)
+        precondition(engine.cb.controlled && Fixture.journalExists, "Wake lost the session")
+        let resumed = try Baseline.read(engine.cb)
+        precondition(resumed.settings.temperature == 3010 && resumed.settings.period == 0)
+        try engine.restore()
+        precondition(!Fixture.journalExists && NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original))
+    }
+
+    /// Once the first session is confirmed, a different override belongs
+    /// to another client. Even cleanup must leave the edited state intact.
+    static func sessionConflict() throws {
+        let engine = try Engine()
+        try engine.apply(3000)
+        precondition(engine.cb.controlled)
+        let journal = try Data(contentsOf: Engine.journal)
+        let writes = Fixture.writes
+        var edited = Fixture.night(true)
+        switch Fixture.fault {
+        case "external-timed": edited["BlueLightReductionAlgoOverride"] = 4
+        case "external-unknown": edited["BlueLightReductionAlgoOverride"] = 99
+        case "external-missing": edited.removeValue(forKey: "BlueLightReductionAlgoOverride")
+        default: preconditionFailure("Unknown override fault")
+        }
+        Fixture.setNightStatus(edited)
+        let live = Fixture.values
+        func expectConflict(_ operation: () throws -> Void) throws {
+            do {
+                try operation()
+                throw DisplayIssue("Accepted a foreign override.")
+            } catch let error as DisplayIssue where error.description.lowercased().contains("conflict") {}
+            let retained = try Data(contentsOf: Engine.journal)
+            guard retained == journal, Fixture.writes == writes,
+                NSDictionary(dictionary: Fixture.values).isEqual(to: live)
+            else { throw DisplayIssue("Changed a foreign override or its recovery journal.") }
+        }
+        try expectConflict { try engine.apply(3020) }
+        try expectConflict { try engine.apply(3020, reason: .wake) }
+        try expectConflict { try engine.restore() }
+    }
+
+    /// Drive the real dawn curve across the local manual-override cutoff.
+    /// No system clock changes, sleeps or live display calls are involved.
+    static func morningSteps() throws {
+        let engine = try Engine()
+        defer { try? engine.restore() }
+        let cutoff = ISO8601DateFormatter().date(from: "2026-12-21T07:00:00+01:00")!
+        func solar(_ offset: TimeInterval) -> SolarState {
+            Solar.state(
+                at: cutoff.addingTimeInterval(offset), latitude: 59.33, longitude: 18.07,
+                evening: 3400, night: 1900)
+        }
+        for offset in stride(from: -10, through: 10, by: 5) {
+            let state = solar(TimeInterval(offset))
+            guard state.phase == .dawn, let kelvin = state.kelvin else {
+                throw DisplayIssue("Expected a dawn fade at the simulated cutoff.")
+            }
+            if offset == 0 {
+                let status = Fixture.values["CBBlueReductionStatus"] as! [String: Any]
+                precondition(status["BlueLightReductionAlgoOverride"] as? Int == 2)
+                precondition(status["BlueLightReductionAlgoOverrideTimestamp"] == nil)
+            }
+            try engine.apply(kelvin, reason: offset == -10 ? .wake : .schedule)
+            let live = try Baseline.read(engine.cb)
+            precondition(engine.cb.controlled && Fixture.journalExists)
+            precondition(abs(live.settings.temperature - Float(kelvin)) < 0.02)
+            precondition(live.settings.period == (offset == -10 ? 0 : 4.8))
+        }
+        precondition(Fixture.targetWrites == 5, "A session restart interrupted the dawn fade")
+        let daylight = solar(5 * 3600)
+        precondition(daylight.phase == .daylight && daylight.kelvin == nil)
+        try engine.restore()
+        precondition(!Fixture.journalExists && NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original))
+    }
+
     // At the safety bound, only the CCT target needs to change. Simulate
     // drift and explicit correction independently of the feedback timer.
     static func labSteps() throws {
@@ -365,10 +578,10 @@ struct Compatibility {
         guard Fixture.labWrites == 2, Fixture.values["LabShift"] as? [String: Float] == expected,
             Fixture.activeTargets.last == 2089.875
         else { throw DisplayIssue("Lab repair failed") }
-        try engine.apply(2089.875, force: true)
+        try engine.apply(2089.875, reason: .correction)
         guard Fixture.labWrites == 3 else { throw DisplayIssue("Skipped forced Lab correction") }
         Fixture.values["LabShift"] = Fixture.original["LabShift"]
-        try engine.apply(2089.875, revalidate: true)
+        try engine.apply(2089.875, reason: .sync)
         guard Fixture.values["LabShift"] as? [String: Float] == expected else { throw DisplayIssue("Lab sync failed") }
         try engine.apply(2500)
         guard Fixture.values["LabShift"] as? [String: Float] != expected else {
@@ -383,7 +596,7 @@ struct Compatibility {
         let engine = try Engine()
         try engine.apply(3400)
         do {
-            try engine.apply(3400, force: true)
+            try engine.apply(3400, reason: .correction)
             throw DisplayIssue("Accepted a silently ignored period change.")
         } catch  where Fixture.injected && String(describing: error).contains("did not apply") {
             try engine.restore()
@@ -395,6 +608,26 @@ struct Compatibility {
     static func main() {
         // This fixture cannot compile against the unmodified production sources.
         precondition(Engine.home.path == FileManager.default.currentDirectoryPath + "/state")
+        if Fixture.fault.hasPrefix("external-") {
+            do { try sessionConflict(); print("CONFLICT OK") } catch { print(error); exit(1) }
+            return
+        }
+        if Fixture.fault == "wake-morning" {
+            do { try morningSteps(); print("MORNING OK") } catch { print(error); exit(1) }
+            return
+        }
+        if ["wake-evening", "wake-deep", "wake-bounded", "wake-delayed", "wake-slow"].contains(Fixture.fault) {
+            do { try wakeSteps(); print("WAKE OK") } catch { print(error); exit(1) }
+            return
+        }
+        if ["delayed-factor", "wake-delayed-factor"].contains(Fixture.fault) {
+            do { try delayedFactor(); print("FACTOR OK") } catch { print(error); exit(1) }
+            return
+        }
+        if Fixture.fault == "session-steps" {
+            do { try sessionSteps(); print("SESSION OK") } catch { print(error); exit(1) }
+            return
+        }
         if Fixture.fault == "ignore-period" {
             do { try ignoredPeriod(); print("PERIOD OK") } catch { print(error); exit(1) }
             return
