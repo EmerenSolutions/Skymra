@@ -2,15 +2,61 @@
 
 Skymra is a macOS menu bar app that warms your display at sunset, deepens the amber through the evening and restores your original colors after sunrise. The schedule follows your location as you travel.
 
+**[Download Skymra 0.4.0 beta (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.0/Skymra-0.4.0-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.0)
+
+For Apple silicon Macs with macOS 27.x. Signed with Developer ID and notarized by Apple.
+
 <img src="Docs/Preview.png" width="740" alt="Skymra showing an evening target of 3400 K and a night target of 1900 K in Stockholm">
 
 *Evening and night in the same menu, using example data. The landscape changes with the sun.*
 
 ## Before you install
 
-Skymra is a **source-only beta** for Apple silicon Macs running macOS 27.x. It has been tested on an M5 Pro MacBook Pro with a built-in Liquid Retina XDR display and macOS 27.3. Other models and external displays are unverified.
+Skymra has been tested on an M5 Pro MacBook Pro with a built-in Liquid Retina XDR display and macOS 27.3. Other models and external displays are unverified.
 
 Skymra uses Apple's private CoreBrightness framework to control Night Shift and temporarily adjust True Tone. An OS update can change that behavior. Skymra waits for an active, unmirrored built-in screen. Its changes are system-wide and may affect connected displays. For color-critical work, switch Skymra off.
+
+## Install the beta
+
+1. Quit other display color apps. In **System Settings > Displays > Night Shift**, set the schedule to **Off** and disable any manual override.
+2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.0/Skymra-0.4.0-arm64.zip), double-click it and drag **Skymra** into **Applications**.
+3. Open **Skymra** and allow approximate location so it can calculate sunrise and sunset. Look for the sun over water in the menu bar.
+
+Skymra opens at login by default. The first cycle stays pending until Skymra has warmed the display and restored its original settings.
+
+## Daily use
+
+Click the sun over water in the menu bar to see the current target and next change. The switch restores your original display settings and stays off across launches. The gear opens evening and night temperature controls, **Open at login** and **Quit Skymra**.
+
+| Local time | Default behavior |
+| --- | --- |
+| Daylight | Original display settings |
+| 30 minutes before sunset to 30 minutes after | Fade to 3400 K |
+| Remainder of the first third of the night | Continue to 1900 K |
+| Middle third | Hold at 1900 K |
+| Final third through 30 minutes after sunrise | Reverse the fade and restore the display |
+
+The temperature is a software target. At deep warmth, ambient light and the display can affect the result. Skymra recalculates its schedule as the seasons change and compresses the fades on short days or nights.
+
+## Location and privacy
+
+Skymra uses Core Location and keeps one fix locally, rounded to 0.1 degrees, with a timestamp and optional city name. Apple Maps may receive the rounded coordinates to look up that label. Solar times are calculated on the Mac and keep working offline with a cached fix. Without a first fix, the display stays at its original settings. Skymra has no analytics or account system.
+
+## Updates and recovery
+
+Quit Skymra from the gear menu before updating. Get the new ZIP from [Releases](https://github.com/EmerenSolutions/Skymra/releases), unzip it and replace the app in Applications. For source builds, run `git pull --ff-only` and repeat the source installation with the same signing method.
+
+To uninstall, disable **Open at login**, quit, confirm that your colors are back to normal and move Skymra from its Applications folder to Trash.
+
+On a new macOS build, Skymra verifies the first ordinary warmth and restore cycle. If a check fails, the menu shows a warning. If warmth remains after quitting, keep the app installed and run this recovery command with Skymra closed.
+
+```sh
+/Applications/Skymra.app/Contents/MacOS/Skymra --restore
+```
+
+For a source installation, use `~/Applications` instead of `/Applications`.
+
+Keep `~/Library/Application Support/Skymra/Display.json` in place while recovery is pending. See [display control and recovery](Docs/Display.md) for diagnostic messages, update checks, polar conditions and how deep warmth works.
 
 ## Install from source
 
@@ -33,36 +79,6 @@ The default build uses local ad hoc signing. If you have an Apple Development id
 security find-identity -v -p codesigning
 SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" ./install.sh
 ```
-
-## Daily use
-
-Click the sun over water in the menu bar to see the current target and next change. The switch restores your original display settings and stays off across launches. The gear opens evening and night temperature controls, **Open at login** and **Quit Skymra**.
-
-| Local time | Default behavior |
-| --- | --- |
-| Daylight | Original display settings |
-| 30 minutes before sunset to 30 minutes after | Fade to 3400 K |
-| Remainder of the first third of the night | Continue to 1900 K |
-| Middle third | Hold at 1900 K |
-| Final third through 30 minutes after sunrise | Reverse the fade and restore the display |
-
-The temperature is a software target. At deep warmth, ambient light and the display can affect the result. Skymra recalculates its schedule as the seasons change and compresses the fades on short days or nights.
-
-## Location and privacy
-
-Skymra uses Core Location and keeps one fix locally, rounded to 0.1 degrees, with a timestamp and optional city name. Apple Maps may receive the rounded coordinates to look up that label. Solar times are calculated on the Mac and keep working offline with a cached fix. Without a first fix, the display stays at its original settings. Skymra has no analytics or account system.
-
-## Updates and recovery
-
-Quit Skymra from the gear menu before updating. Download the next release or run `git pull --ff-only` on your branch, then repeat the install steps with the same signing method. To uninstall, disable **Open at login**, quit, confirm that your colors are back to normal and move `~/Applications/Skymra.app` to Trash.
-
-On a new macOS build, Skymra verifies the first ordinary warmth and restore cycle. If a check fails, the menu shows a warning. If warmth remains after quitting, keep the app installed and run this recovery command with Skymra closed.
-
-```sh
-"$HOME/Applications/Skymra.app/Contents/MacOS/Skymra" --restore
-```
-
-Keep `~/Library/Application Support/Skymra/Display.json` in place while recovery is pending. See [display control and recovery](Docs/Display.md) for diagnostic messages, update checks, polar conditions and how deep warmth works.
 
 ## Development
 
