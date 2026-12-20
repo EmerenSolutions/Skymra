@@ -322,7 +322,7 @@ struct Scenarios {
         model.night = 2200
         model.night = 2000
         model.evening = 3700
-        wait(0.28)
+        until { Fixture.commands.last == "2000.000" }
         expect(
             prefs.integer(forKey: "night") == 2000 && prefs.integer(forKey: "evening") == 3700,
             "debounced temperatures saved")

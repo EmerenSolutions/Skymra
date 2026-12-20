@@ -105,10 +105,15 @@ def prepare(team, last_build):
     print(f"Prepared {commit} build {build}. No submission made.")
 
 
-def submit(work, manifest):
+def checked_archive(work, manifest):
     archive = work / ARCHIVE
     signed = check_app(archive / "Products/Applications" / APP, manifest["team"], manifest["build"], distribution=False)
     require(manifest["cdhash"] == signed["CDHash"], "Archive changed after preparation")
+    return archive
+
+
+def submit(work, manifest):
+    archive = checked_archive(work, manifest)
     options = dict(method="developer-id", signingStyle="automatic", teamID=manifest["team"], destination="upload",
                    manageAppVersionAndBuildNumber=False, uploadSymbols=False)
     # A connection failure can leave a successful upload. Never retry automatically.
@@ -142,9 +147,10 @@ def finish(work, manifest):
     team, build = manifest["team"], manifest["build"]
     assets = work / "assets"
     require(not assets.exists(), "Assets already exist. Use verify.")
+    archive = checked_archive(work, manifest)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         export = Path(tmp) / "Accepted"
-        result = subprocess.run(["xcodebuild", "-exportNotarizedApp", "-archivePath", work / ARCHIVE,
+        result = subprocess.run(["xcodebuild", "-exportNotarizedApp", "-archivePath", archive,
                                  "-exportPath", export], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         print(result.stdout)
         if result.returncode and "is processing" in result.stdout:

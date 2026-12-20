@@ -103,10 +103,18 @@ class ReleaseTests(unittest.TestCase):
                          ("developer-id", "upload", self.team))
         self.assertFalse(options["manageAppVersionAndBuildNumber"])
 
+    def test_finish_refuses_changed_archive_before_export(self):
+        (self.work / "submission-started").touch()
+        with patch.object(release, "check_app", return_value={"CDHash": "different"}), \
+                patch.object(release.subprocess, "run") as run, self.assertRaisesRegex(SystemExit, "Archive changed"):
+            release.finish(self.work, self.manifest)
+        run.assert_not_called()
+
     def test_pending_export_never_publishes_files(self):
         (self.work / "submission-started").touch()
         pending = subprocess.CompletedProcess([], 1, "Archive is processing")
-        with patch.object(release.subprocess, "run", return_value=pending) as run, \
+        with patch.object(release, "check_app", return_value={"CDHash": "archive"}), \
+                patch.object(release.subprocess, "run", return_value=pending) as run, \
                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
             release.finish(self.work, self.manifest)
         self.assertEqual(stopped.exception.code, 75)
@@ -127,6 +135,8 @@ class ReleaseTests(unittest.TestCase):
             return real_run(command, **kwargs)
 
         def inspect(app, team, build, **kwargs):
+            if not kwargs["distribution"]:
+                return {"CDHash": "archive"}
             self.assertTrue(os.access(app / "Contents/MacOS/Skymra", os.X_OK))
             self.assertEqual((team, build, kwargs["distribution"]), (self.team, 24, True))
             return {"CDHash": "accepted"}
@@ -135,7 +145,7 @@ class ReleaseTests(unittest.TestCase):
                 patch.object(release, "check_app", side_effect=inspect) as inspect_mock, \
                 contextlib.redirect_stdout(io.StringIO()):
             release.finish(self.work, self.manifest)
-            self.assertEqual(inspect_mock.call_count, 2)
+            self.assertEqual(inspect_mock.call_count, 3)
         self.assertEqual({p.name for p in (self.work / "assets").iterdir()},
                          {self.path.name, self.path.name + ".sha256"})
 
