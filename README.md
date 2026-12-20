@@ -2,11 +2,11 @@
 
 Skymra warms your Mac’s display at sunset, deepens the amber through the evening and restores your original colors after sunrise. The schedule follows your location as you travel.
 
-**Free forever** · [Open source (MIT)](LICENSE) · Under 5 MB installed
+**Free forever** · [Open source (MIT)](LICENSE) · About 1.1 MB installed
 
 **Light on CPU.** Skymra calculates sunrise and sunset on your Mac and schedules its next display update with a one-time timer. It pauses those updates when you switch it off.
 
-**[Download Skymra 0.4.0 beta (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.0/Skymra-0.4.0-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.0)
+**[Download Skymra 0.4.1 beta (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.1/Skymra-0.4.1-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.1)
 
 For Apple silicon Macs with macOS 27.x. Signed with Developer ID and notarized by Apple.
 
@@ -23,7 +23,7 @@ Skymra uses Apple's private CoreBrightness framework to control Night Shift and 
 ## Install the beta
 
 1. Quit other display color apps. In **System Settings > Displays > Night Shift**, set the schedule to **Off** and disable any manual override.
-2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.0/Skymra-0.4.0-arm64.zip), double-click it and drag **Skymra** into **Applications**.
+2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.1/Skymra-0.4.1-arm64.zip), double-click it and drag **Skymra** into **Applications**.
 3. Open **Skymra** and allow approximate location so it can calculate sunrise and sunset. Look for the sun over water in the menu bar.
 
 Skymra opens at login by default. The first cycle stays pending until Skymra has warmed the display and restored its original settings.
