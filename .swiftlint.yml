@@ -1,0 +1,11 @@
+# swift-format owns layout. Keep SwiftLint focused on mistakes.
+only_rules:
+  - duplicate_imports
+  - identical_operands
+  - unused_closure_parameter
+  - unused_enumerated
+  - unused_optional_binding
+  - weak_delegate
+  - empty_count
+  - unneeded_break_in_switch
+  - unused_control_flow_label

@@ -89,18 +89,24 @@ struct Scenarios {
         let login = SMAppService.mainApp
         login.rejectChanges = true
         app.applicationDidFinishLaunching(notice)
-        expect(login.writes == 1 && !model.login && model.actionTitle == "Open Login Items", "failed first registration reflects the actual login setting")
+        expect(
+            login.writes == 1 && !model.login && model.actionTitle == "Open Login Items",
+            "failed first registration reflects the actual login setting")
         login.rejectChanges = false
         login.status = .enabled
         app.applicationDidBecomeActive(notice)
         wait(0.55)
         expect(model.enabled && travel.running && travel.authorizations == 1, "first activation requests consent")
-        expect(login.writes == 1 && model.login && model.message.isEmpty, "opening panel notices external approval without writing to Login Items")
+        expect(
+            login.writes == 1 && model.login && model.message.isEmpty,
+            "opening panel notices external approval without writing to Login Items")
         expect(Fixture.commands.isEmpty && model.kelvin == nil, "no initial fix means no warmth")
         login.rejectChanges = true
         model.login = false
         wait()
-        expect(model.login && login.writes == 2 && model.actionTitle == "Open Login Items", "rejected unregister rolls back once")
+        expect(
+            model.login && login.writes == 2 && model.actionTitle == "Open Login Items",
+            "rejected unregister rolls back once")
         login.rejectChanges = false
         model.login = false
         wait()
@@ -112,7 +118,9 @@ struct Scenarios {
         NSPopover.current?.performClose(nil)
         _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
         wait()
-        expect(!model.login && login.writes == 4 && login.status == .notFound, "reading external Login Items changes never triggers unregister")
+        expect(
+            !model.login && login.writes == 4 && login.status == .notFound,
+            "reading external Login Items changes never triggers unregister")
 
         travel.fix(0)
         until { Fixture.commands.last == "1900.000" }
@@ -127,7 +135,9 @@ struct Scenarios {
         defer { token.cancel() }
         let lookups = SMAppService.mainApp.statusReads
         for _ in 0..<100 { travel.onChange() }
-        print("100 unchanged fixes, \(updates) panel publications, \(SMAppService.mainApp.statusReads - lookups) login status queries")
+        print(
+            "100 unchanged fixes, \(updates) panel publications, \(SMAppService.mainApp.statusReads - lookups) login status queries"
+        )
         expect(updates == 0 && SMAppService.mainApp.statusReads == lookups, "unchanged fixes skip panel and login work")
         wait()
         expect(Fixture.commands.count == 1, "duplicate fixes do not rewrite the same target")
@@ -140,16 +150,24 @@ struct Scenarios {
         system(.NSSystemClockDidChange)
         expect(Fixture.commands.count == sleepCount && travel.refreshes == count, "callbacks cannot warm while asleep")
         workspace(NSWorkspace.screensDidWakeNotification)
-        expect(Fixture.commands.count == sleepCount && travel.refreshes == count, "screen wake must not override machine sleep")
+        expect(
+            Fixture.commands.count == sleepCount && travel.refreshes == count,
+            "screen wake must not override machine sleep")
         workspace(NSWorkspace.didWakeNotification)
-        expect(Fixture.commands.last == "sync 1900.000" && travel.refreshes > count, "wake validates display and refreshes location")
+        expect(
+            Fixture.commands.last == "sync 1900.000" && travel.refreshes > count,
+            "wake validates display and refreshes location")
         let awakeCount = Fixture.commands.count
         workspace(NSWorkspace.screensDidWakeNotification)
-        expect(Fixture.commands.count == awakeCount + 1 && Fixture.commands.last == "sync 1900.000", "screen wake resends unchanged target")
+        expect(
+            Fixture.commands.count == awakeCount + 1 && Fixture.commands.last == "sync 1900.000",
+            "screen wake resends unchanged target")
         workspace(NSWorkspace.willSleepNotification)
-        TestClock.now = midnight.addingTimeInterval(12*3600)
+        TestClock.now = midnight.addingTimeInterval(12 * 3600)
         workspace(NSWorkspace.didWakeNotification)
-        expect(model.kelvin == nil && model.phase == .daylight && Fixture.commands.last == "off", "wake after sunrise stays neutral")
+        expect(
+            model.kelvin == nil && model.phase == .daylight && Fixture.commands.last == "off",
+            "wake after sunrise stays neutral")
 
         travel.fix(180)
         wait()
@@ -183,7 +201,7 @@ struct Scenarios {
         let changes = travel.refreshes
         system(.NSCalendarDayChanged)
         system(.NSSystemTimeZoneDidChange)
-        TestClock.now = midnight.addingTimeInterval(6*3600)
+        TestClock.now = midnight.addingTimeInterval(6 * 3600)
         system(.NSSystemClockDidChange)
         expect(travel.refreshes >= changes + 3, "refresh location on calendar, time zone and clock changes")
         let start = model.kelvin ?? 0
@@ -197,9 +215,14 @@ struct Scenarios {
         expect(Fixture.commands.count == rampCount, "ramp timer does not immediately refire")
         wait(5.5)
         let warm = model.kelvin ?? 0
-        expect(Fixture.commands.count == rampCount + 1 && warm < start && warm > 3400, "five-second timer advances sunset fade")
-        print("One changing target with acknowledgement, \(updates) panel publications, \(SMAppService.mainApp.statusReads - rampLookups) login status queries")
-        expect(updates == 1 && SMAppService.mainApp.statusReads == rampLookups, "fade publishes only the new temperature")
+        expect(
+            Fixture.commands.count == rampCount + 1 && warm < start && warm > 3400,
+            "five-second timer advances sunset fade")
+        print(
+            "One changing target with acknowledgement, \(updates) panel publications, \(SMAppService.mainApp.statusReads - rampLookups) login status queries"
+        )
+        expect(
+            updates == 1 && SMAppService.mainApp.statusReads == rampLookups, "fade publishes only the new temperature")
         // These two steps share a 10 K readout but differ at 1 K and at
         // the fractional precision used by the display controller.
         expect(warm == 5320 && app.tooltip == "Skymra · 5325 K", "round panel and tooltip independently")
@@ -208,8 +231,9 @@ struct Scenarios {
         travel.onChange()
         wait()
         expect(Fixture.commands.suffix(2) == ["5324.938", "5317.724"], "send both fractional steps")
-        expect(model.kelvin == warm && updates == 0 && app.tooltip == "Skymra · 5318 K",
-               "unchanged readout skips panel publication, including after OK")
+        expect(
+            model.kelvin == warm && updates == 0 && app.tooltip == "Skymra · 5318 K",
+            "unchanged readout skips panel publication, including after OK")
 
         func slowTimer() -> Bool {
             guard let timer = app.pendingTimer else { return false }
@@ -226,26 +250,32 @@ struct Scenarios {
         let boundary = Solar.state(at: rampTime, latitude: 0, longitude: 180, evening: 3400, night: 1900).nextEvent!
         TestClock.now = boundary.addingTimeInterval(-60)
         travel.onChange()
-        expect((55...61).contains(app.pendingTimer?.fireDate.timeIntervalSinceNow ?? 0),
-               "blocked display still schedules the next solar event")
+        expect(
+            (55...61).contains(app.pendingTimer?.fireDate.timeIntervalSinceNow ?? 0),
+            "blocked display still schedules the next solar event")
         TestClock.now = rampTime
         NSScreen.builtIn = true
         system(NSApplication.didChangeScreenParametersNotification)
-        expect(Fixture.commands.last == "sync 5317.724" && app.pendingTimer?.tolerance == 0,
-               "returning display immediately resumes the current fade")
+        expect(
+            Fixture.commands.last == "sync 5317.724" && app.pendingTimer?.tolerance == 0,
+            "returning display immediately resumes the current fade")
         Fixture.reply("ERROR Test ramp fault")
         system(NSApplication.didChangeScreenParametersNotification)
         until { Fixture.commands.last == "off" }
-        expect(slowTimer() && model.kelvin == nil && model.actionTitle == "Retry",
-               "controller error cancels the outstanding ramp timer")
+        expect(
+            slowTimer() && model.kelvin == nil && model.actionTitle == "Retry",
+            "controller error cancels the outstanding ramp timer")
         model.action()
         until { Fixture.commands.last == "5317.724" }
-        expect(Fixture.commands.suffix(2) == ["retry", "5317.724"] && app.pendingTimer?.tolerance == 0,
-               "Retry resumes the current ramp immediately")
+        expect(
+            Fixture.commands.suffix(2) == ["retry", "5317.724"] && app.pendingTimer?.tolerance == 0,
+            "Retry resumes the current ramp immediately")
         model.enabled = false
         wait()
         expect(app.pendingTimer == nil && app.tooltip == "Skymra · Off", "off stops all timer updates")
-        expect(!travel.running && !prefs.bool(forKey: "enabled") && Fixture.commands.last == "off", "off persists and restores")
+        expect(
+            !travel.running && !prefs.bool(forKey: "enabled") && Fixture.commands.last == "off",
+            "off persists and restores")
         workspace(NSWorkspace.didWakeNotification)
         expect(Fixture.commands.last == "off" && !travel.running, "wake cannot override off")
         model.enabled = true
@@ -256,8 +286,10 @@ struct Scenarios {
         // Its internal deadline must never become a moving label in the menu.
         travel.latitude = 69.6
         travel.longitude = 18.9
-        for (day, label, phase) in [("2026-06-21", "Polar day", SolarPhase.daylight),
-                                    ("2026-12-21", "Polar night", SolarPhase.night)] {
+        for (day, label, phase) in [
+            ("2026-06-21", "Polar day", SolarPhase.daylight),
+            ("2026-12-21", "Polar night", SolarPhase.night),
+        ] {
             TestClock.now = ISO8601DateFormatter().date(from: day + "T00:00:00Z")!
             travel.onChange()
             wait()
@@ -278,7 +310,9 @@ struct Scenarios {
         travel.message = "Allow test location."
         travel.fix(nil)
         wait()
-        expect(model.kelvin == nil && model.sunrise == nil && model.sunset == nil && Fixture.commands.last == "off", "lost location restores")
+        expect(
+            model.kelvin == nil && model.sunrise == nil && model.sunset == nil && Fixture.commands.last == "off",
+            "lost location restores")
         model.action()
         expect(travel.openedSettings == 1, "location settings action")
         travel.needsPermission = false
@@ -289,8 +323,12 @@ struct Scenarios {
         model.night = 2000
         model.evening = 3700
         wait(0.28)
-        expect(prefs.integer(forKey: "night") == 2000 && prefs.integer(forKey: "evening") == 3700, "debounced temperatures saved")
-        expect(Fixture.commands.last == "2000.000" && !Fixture.commands.contains("2200.000"), "only final slider setting applied")
+        expect(
+            prefs.integer(forKey: "night") == 2000 && prefs.integer(forKey: "evening") == 3700,
+            "debounced temperatures saved")
+        expect(
+            Fixture.commands.last == "2000.000" && !Fixture.commands.contains("2200.000"),
+            "only final slider setting applied")
 
         Fixture.reply("WARN Test limit")
         system(NSApplication.didChangeScreenParametersNotification)
@@ -308,15 +346,21 @@ struct Scenarios {
         expect(Fixture.commands.count == stoppedCount, "automatic refresh cannot resume after failure")
         model.action()
         wait()
-        expect(Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.kelvin == 2000 && model.message.isEmpty, "explicit retry restores target")
+        expect(
+            Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.kelvin == 2000 && model.message.isEmpty,
+            "explicit retry restores target")
         Fixture.reply("FAIL_OFF")
         model.enabled = false
         until { model.message == "Failed restore" }
         wait()
-        expect(Fixture.commands.suffix(3) == ["2000.000", "off", "off"] && model.message == "Failed restore", "failure of off gets exactly one retry")
+        expect(
+            Fixture.commands.suffix(3) == ["2000.000", "off", "off"] && model.message == "Failed restore",
+            "failure of off gets exactly one retry")
         model.enabled = true
         until { Fixture.commands.last == "2000.000" }
-        expect(Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.message.isEmpty, "explicit re-enable releases the fault latch")
+        expect(
+            Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.message.isEmpty,
+            "explicit re-enable releases the fault latch")
         Fixture.reply("EXIT")
         system(NSApplication.didChangeScreenParametersNotification)
         until { Fixture.commands.last == "RESTORE" }
@@ -325,8 +369,9 @@ struct Scenarios {
         try! incompatible.write(to: Fixture.startup, atomically: true, encoding: .utf8)
         model.action()
         until { Fixture.commands.filter { $0 == "RESTORE" }.count == 2 }
-        expect(model.message == incompatible && model.actionTitle == "Retry" && model.kelvin == nil,
-               "retain the specific startup error after immediate helper exit")
+        expect(
+            model.message == incompatible && model.actionTitle == "Retry" && model.kelvin == nil,
+            "retain the specific startup error after immediate helper exit")
         model.action()
         until { Fixture.commands.last == "2000.000" }
         expect(Fixture.commands.last == "2000.000", "retry starts replacement child")
@@ -335,8 +380,9 @@ struct Scenarios {
         model.night = 2200
         model.enabled = false
         app.applicationWillTerminate(notice)
-        expect(prefs.integer(forKey: "evening") == 4100 && prefs.integer(forKey: "night") == 2200,
-               "quit preserves the final temperatures")
+        expect(
+            prefs.integer(forKey: "evening") == 4100 && prefs.integer(forKey: "night") == 2200,
+            "quit preserves the final temperatures")
         expect(!prefs.bool(forKey: "enabled"), "quit preserves an immediate disable")
         expect(Fixture.commands.last == "EOF" && !travel.running, "quit closes input and stops travel")
         print("\(checks) offline controller checks, \(failures) failures")

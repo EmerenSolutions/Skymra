@@ -21,15 +21,17 @@ struct ArchipelagoScene: View, Equatable {
         let width = 672, height = 350
         let rect = CGRect(x: 0, y: 0, width: width, height: height)
         guard let url = Bundle.main.url(forResource: "Scenes", withExtension: "lzma"),
-              let archive = NSData(contentsOf: url),
-              let data = try? archive.decompressed(using: .lzma),
-              let scenes = try? PropertyListDecoder().decode([String: Data].self, from: data as Data),
-              let svg = scenes[name], let drawing = NSImage(data: svg),
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: width * 4, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            let archive = NSData(contentsOf: url),
+            let data = try? archive.decompressed(using: .lzma),
+            let scenes = try? PropertyListDecoder().decode([String: Data].self, from: data as Data),
+            let svg = scenes[name], let drawing = NSImage(data: svg),
+            let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let pixels = context.data?.assumingMemoryBound(to: UInt8.self)
+        else { return nil }
 
         // Draw directly at 2x. An intermediate NSImage representation can
         // change antialiasing and the rounding of the color gradients.

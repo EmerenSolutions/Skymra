@@ -11,10 +11,12 @@ try FileManager.default.createDirectory(at: output, withIntermediateDirectories:
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func color(_ hex: Int, _ alpha: CGFloat = 1) -> CGColor {
-    CGColor(colorSpace: space, components: [
-        CGFloat(hex >> 16 & 255) / 255, CGFloat(hex >> 8 & 255) / 255,
-        CGFloat(hex & 255) / 255, alpha
-    ])!
+    CGColor(
+        colorSpace: space,
+        components: [
+            CGFloat(hex >> 16 & 255) / 255, CGFloat(hex >> 8 & 255) / 255,
+            CGFloat(hex & 255) / 255, alpha,
+        ])!
 }
 
 func gradient(_ colors: [CGColor], at locations: [CGFloat]? = nil) -> CGGradient {
@@ -32,27 +34,31 @@ func silhouette() -> CGPath {
             .rotated(by: CGFloat(rotation) * .pi / 2)
             .translatedBy(x: -512, y: -512)
         path.addLine(to: point(644, 100), transform: tr)
-        path.addCurve(to: point(861, 163), control1: point(759, 100),
-                      control2: point(815, 117), transform: tr)
-        path.addCurve(to: point(924, 380), control1: point(907, 209),
-                      control2: point(924, 265), transform: tr)
+        path.addCurve(
+            to: point(861, 163), control1: point(759, 100),
+            control2: point(815, 117), transform: tr)
+        path.addCurve(
+            to: point(924, 380), control1: point(907, 209),
+            control2: point(924, 265), transform: tr)
     }
     path.closeSubpath()
     return path
 }
 
 func render(_ pixels: Int) -> Data {
-    let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
-                        bytesPerRow: 0, space: space,
-                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let ctx = CGContext(
+        data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
+        bytesPerRow: 0, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     let scale = CGFloat(pixels) / 1024
     ctx.translateBy(x: 0, y: CGFloat(pixels))
     ctx.scaleBy(x: scale, y: -scale)
     let compact = pixels <= 32
     let outline = silhouette()
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -15 * scale),
-                  blur: 25 * scale, color: color(0x140d27, 0.30))
+    ctx.setShadow(
+        offset: CGSize(width: 0, height: -15 * scale),
+        blur: 25 * scale, color: color(0x140d27, 0.30))
     ctx.addPath(outline)
     ctx.setFillColor(color(0x272248))
     ctx.fillPath()
@@ -61,25 +67,29 @@ func render(_ pixels: Int) -> Data {
     ctx.clip()
 
     func vertical(_ colors: [CGColor], _ from: CGFloat, _ to: CGFloat, _ stops: [CGFloat]? = nil) {
-        ctx.drawLinearGradient(gradient(colors, at: stops), start: point(512, from), end: point(512, to),
-                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        ctx.drawLinearGradient(
+            gradient(colors, at: stops), start: point(512, from), end: point(512, to),
+            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     }
     func glow(_ center: CGPoint, radius: CGFloat, tint: Int, intensity: CGFloat) {
         let fill = gradient([color(tint, intensity), color(tint, 0)])
-        ctx.drawRadialGradient(fill, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+        ctx.drawRadialGradient(
+            fill, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
     }
 
     // Dusk, with the brightest point just below the apparent horizon.
-    vertical([color(0x242052), color(0x583176), color(0xd65673), color(0xff9b54)],
-             100, 632, [0, 0.35, 0.75, 1])
+    vertical(
+        [color(0x242052), color(0x583176), color(0xd65673), color(0xff9b54)],
+        100, 632, [0, 0.35, 0.75, 1])
     glow(point(500, 582), radius: 398, tint: 0xff9b2b, intensity: 0.95)
     glow(point(490, 547), radius: 247, tint: 0xffca43, intensity: 0.9)
 
     let orbit = CGMutablePath()
     orbit.move(to: point(198, 538))
     orbit.addCurve(to: point(658, 262), control1: point(224, 336), control2: point(421, 177))
-    orbit.addCurve(to: point(198, 538), control1: point(417, compact ? 72 : 116),
-                   control2: point(191, 325))
+    orbit.addCurve(
+        to: point(198, 538), control1: point(417, compact ? 72 : 116),
+        control2: point(191, 325))
     ctx.addPath(orbit)
     ctx.setFillColor(color(0xffe6c6, compact ? 0.98 : 0.86))
     ctx.fillPath()

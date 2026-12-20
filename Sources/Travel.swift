@@ -37,7 +37,8 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
             guard path.status == .satisfied else { return }
             Task { @MainActor in
                 guard let self, self.running,
-                      Date().timeIntervalSince(self.lastRequest) > 60 || !self.message.isEmpty else { return }
+                    Date().timeIntervalSince(self.lastRequest) > 60 || !self.message.isEmpty
+                else { return }
                 self.refresh()
             }
         }
@@ -72,7 +73,8 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     func requestPermissionIfNeeded() {
         guard running, manager.authorizationStatus == .notDetermined,
-              NSApp.isActive, !requestedPermission else { return }
+            NSApp.isActive, !requestedPermission
+        else { return }
         requestedPermission = true
         manager.requestWhenInUseAuthorization()
     }
@@ -109,7 +111,8 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
         case .denied, .restricted:
             clearLocation()
             needsPermission = manager.authorizationStatus == .denied
-            message = needsPermission ? "Allow Skymra in Location Services." : "Location access is restricted on this Mac."
+            message =
+                needsPermission ? "Allow Skymra in Location Services." : "Location access is restricted on this Mac."
             onChange()
         @unknown default:
             clearLocation()
@@ -133,8 +136,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
     private func schedule(after seconds: UInt64) {
         retry?.cancel()
         retry = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) }
-            catch { return }
+            do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
             guard let self, self.running else { return }
             if self.pending {
                 self.manager.stopUpdatingLocation()
@@ -182,11 +184,14 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
         let candidates = locations.compactMap { fix -> (timestamp: Date, lat: Double, lon: Double)? in
             let stamp = fix.timestamp
             guard CLLocationCoordinate2DIsValid(fix.coordinate), (0...50_000).contains(fix.horizontalAccuracy),
-                  (oldest...latest).contains(stamp) else { return nil }
+                (oldest...latest).contains(stamp)
+            else { return nil }
             let lat = (fix.coordinate.latitude * 10).rounded() / 10
             let lon = (fix.coordinate.longitude * 10).rounded() / 10
-            guard stamp > lastFix || (lastFix > now && stamp <= now)
-                    || (stamp == lastFix && lat == latitude && lon == longitude) else { return nil }
+            guard
+                stamp > lastFix || (lastFix > now && stamp <= now)
+                    || (stamp == lastFix && lat == latitude && lon == longitude)
+            else { return nil }
             return (stamp, lat, lon)
         }
         // Prefer a current fix within a mixed batch.
@@ -219,9 +224,10 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     private func loadLastFix() {
         guard let saved = UserDefaults.standard.dictionary(forKey: cacheKey),
-              let lat = saved["lat"] as? Double, let lon = saved["lon"] as? Double,
-              let stamp = saved["timestamp"] as? Date, stamp.timeIntervalSinceNow <= 120,
-              CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: lat, longitude: lon)) else { return }
+            let lat = saved["lat"] as? Double, let lon = saved["lon"] as? Double,
+            let stamp = saved["timestamp"] as? Date, stamp.timeIntervalSinceNow <= 120,
+            CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: lat, longitude: lon))
+        else { return }
         latitude = lat
         longitude = lon
         city = saved["city"] as? String
@@ -244,7 +250,8 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
                 label = result?.first?.locality
             }
             guard let self, !Task.isCancelled, self.running, self.latitude == lat, self.longitude == lon,
-                  let label, !label.isEmpty else { return }
+                let label, !label.isEmpty
+            else { return }
             self.city = label
             self.place = label
             self.storeLastFix()

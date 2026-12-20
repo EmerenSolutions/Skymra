@@ -22,8 +22,9 @@ enum StatusIcon {
                 context.addLine(to: CGPoint(x: endX, y: endY))
             }
 
-            context.addArc(center: CGPoint(x: 10.5, y: 8.5), radius: 6.2,
-                           startAngle: .pi / 18, endAngle: 17 * .pi / 18, clockwise: false)
+            context.addArc(
+                center: CGPoint(x: 10.5, y: 8.5), radius: 6.2,
+                startAngle: .pi / 18, endAngle: 17 * .pi / 18, clockwise: false)
             // Half-point centers keep the three reflections distinct at 1x.
             line(1.75, 7.5, 19.25, 7.5)
             line(4.8, 4.5, 16.2, 4.5)

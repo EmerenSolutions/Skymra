@@ -14,7 +14,7 @@ struct SolarTests {
         let fixtures: [(Date, Double, Double, String, String)] = [
             (winter, 59.33, 18.07, "2026-12-21T07:43:00Z", "2026-12-21T13:48:00Z"),
             (summer, 59.33, 18.07, "2026-06-21T01:31:00Z", "2026-06-21T20:08:00Z"),
-            (winter, 10.78, 106.7, "2026-12-20T23:06:00Z", "2026-12-21T10:36:00Z")
+            (winter, 10.78, 106.7, "2026-12-20T23:06:00Z", "2026-12-21T10:36:00Z"),
         ]
         for (day, lat, lon, referenceRise, referenceSet) in fixtures {
             func here(_ t: Date) -> SolarState { state(t, lat, lon) }
@@ -47,14 +47,17 @@ struct SolarTests {
                 (set.addingTimeInterval(-1800), .daylight, .evening),
                 (nightStart, .evening, .night),
                 (deep.nextEvent!, .night, .dawn),
-                (nextRise.addingTimeInterval(1800), .dawn, .daylight)
+                (nextRise.addingTimeInterval(1800), .dawn, .daylight),
             ]
             for (boundary, before, after) in boundaries {
                 for (offset, phase) in [(-1.0, before), (0.0, after), (1.0, after)] {
                     let t = boundary.addingTimeInterval(offset)
                     precondition(here(t).phase == phase)
-                    precondition(Solar.state(at: t, latitude: lat, longitude: lon,
-                                             evening: 3000, night: 3000).phase == phase)
+                    precondition(
+                        Solar.state(
+                            at: t, latitude: lat, longitude: lon,
+                            evening: 3000, night: 3000
+                        ).phase == phase)
                 }
             }
             precondition(here(set).phase == .evening && here(rise).phase == .dawn)
@@ -82,18 +85,27 @@ struct SolarTests {
         precondition(state(winter, -90, 0).nextLabel == "Polar day")
         precondition(state(summer, -90, 0).nextLabel == "Polar night")
         precondition(state(summer, .nan, 0).nextLabel == "Location unavailable")
-        precondition(Solar.state(at: winter, latitude: 78.22, longitude: 15.65,
-                                 evening: 6500, night: 6500).phase == .night)
+        precondition(
+            Solar.state(
+                at: winter, latitude: 78.22, longitude: 15.65,
+                evening: 6500, night: 6500
+            ).phase == .night)
         precondition(polarDay.sunset == nil && polarNight.sunrise == nil)
         precondition(state(winter, -90, 0).kelvin == nil && state(summer, -90, 0).kelvin == 1900)
         precondition(state(summer, .nan, 0).kelvin == nil)
         precondition(state(winter).kelvin != state(winter, 10.78, 106.7).kelvin)
         precondition(state(summer, 0, -180).sunset == state(summer, 0, 180).sunset)
         let late = at("2026-12-21T22:00:00Z")
-        precondition(Solar.state(at: late, latitude: 59.33, longitude: 18.07,
-                                 evening: 3800, night: 1000).kelvin == 1900)
-        precondition(Solar.state(at: late, latitude: 59.33, longitude: 18.07,
-                                 evening: 3800, night: 2400).kelvin == 2400)
+        precondition(
+            Solar.state(
+                at: late, latitude: 59.33, longitude: 18.07,
+                evening: 3800, night: 1000
+            ).kelvin == 1900)
+        precondition(
+            Solar.state(
+                at: late, latitude: 59.33, longitude: 18.07,
+                evening: 3800, night: 2400
+            ).kelvin == 2400)
         for day in [winter, summer, at("2026-03-29T12:00:00Z"), at("2026-10-25T12:00:00Z")] {
             let curve = Solar.curve(on: day, latitude: 59.33, longitude: 18.07, evening: 3400, night: 1900)
             precondition(curve.count == 145 && curve.allSatisfy { (0...1).contains($0) })

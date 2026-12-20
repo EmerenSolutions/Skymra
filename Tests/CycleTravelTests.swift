@@ -2,8 +2,10 @@ import Foundation
 import CoreLocation
 import Network
 
-private func check(_ condition: Bool, _ why: @autoclosure () -> String = "Unexpected result",
-                   line: UInt = #line) {
+private func check(
+    _ condition: Bool, _ why: @autoclosure () -> String = "Unexpected result",
+    line: UInt = #line
+) {
     if !condition {
         print("FAIL  CycleTravelTests.swift line \(line) - \(why())")
         exit(1)
@@ -126,7 +128,7 @@ struct CycleTravelTests {
         let dusk = set.addingTimeInterval(-1800), evening = set.addingTimeInterval(1800)
         let segments: [(Date, Date, Double, Double)] = [
             (dawn, start, 1900, 3400), (start, end, 3400, 6500),
-            (dusk, evening, 6500, 3400), (evening, deep, 3400, 1900)
+            (dusk, evening, 6500, 3400), (evening, deep, 3400, 1900),
         ]
         let count = Int(day.duration / 5)
         var last: Double?, maxStep = 0.0, maxMired = 0.0
@@ -137,14 +139,15 @@ struct CycleTravelTests {
             check((1900...6500).contains(k) && s.nextChange > t && s.nextEvent! >= s.nextChange)
             if let (a, b, from, to) = segments.first(where: { $0.0 <= t && t < $0.1 }) {
                 let x = t.timeIntervalSince(a) / b.timeIntervalSince(a)
-                let weight = 3*x*x - 2*x*x*x
+                let weight = 3 * x * x - 2 * x * x * x
                 let expected = (1 - weight) / from + weight / to
-                check(abs(1/k - expected) < 1e-12, "Wrong fade at \(t) in \(city.zone)")
+                check(abs(1 / k - expected) < 1e-12, "Wrong fade at \(t) in \(city.zone)")
                 let expectedChange = min(t.addingTimeInterval(5), b)
                 // Thirds can have a sub-microsecond rounding difference when
                 // converting between Date's reference epoch and Unix time.
-                check(abs(s.nextChange.timeIntervalSince(expectedChange)) < 1e-6,
-                      "Wrong deadline at \(t) in \(city.zone)")
+                check(
+                    abs(s.nextChange.timeIntervalSince(expectedChange)) < 1e-6,
+                    "Wrong deadline at \(t) in \(city.zone)")
             } else if t >= end && t < dusk {
                 check(s.kelvin == nil && s.nextChange == dusk)
             } else {
@@ -179,9 +182,10 @@ struct CycleTravelTests {
         let instant = ISO8601DateFormatter().date(from: "2026-12-21T00:00:00Z")!
         let now = Date()
         func fix(_ city: City, _ offset: Double, accuracy: Double = 3000) -> CLLocation {
-            CLLocation(coordinate: .init(latitude: city.lat, longitude: city.lon), altitude: 0,
-                       horizontalAccuracy: accuracy, verticalAccuracy: -1,
-                       timestamp: now.addingTimeInterval(offset))
+            CLLocation(
+                coordinate: .init(latitude: city.lat, longitude: city.lon), altitude: 0,
+                horizontalAccuracy: accuracy, verticalAccuracy: -1,
+                timestamp: now.addingTimeInterval(offset))
         }
         let manager = CLLocationManager()
         let travel = Travel()
@@ -202,8 +206,10 @@ struct CycleTravelTests {
         useZone(stockholm)
         travel.start()
         check(CLLocationManager.requests == 1 && travel.latitude == nil)
-        let invalid = [fix(saigon, -1501), fix(saigon, 3600), fix(saigon, -800, accuracy: 50001),
-                       fix(saigon, -700, accuracy: -1), fix(City("", 100, -200), -600)]
+        let invalid = [
+            fix(saigon, -1501), fix(saigon, 3600), fix(saigon, -800, accuracy: 50001),
+            fix(saigon, -700, accuracy: -1), fix(City("", 100, -200), -600),
+        ]
         travel.locationManager(manager, didUpdateLocations: invalid)
         check(travel.latitude == nil && !travel.message.isEmpty)
         travel.locationManager(manager, didUpdateLocations: [fix(City("", 59.329, 18.069), -1200)])
@@ -222,9 +228,11 @@ struct CycleTravelTests {
                 prior.checkCurve(instant)
             }
             let offset = Double(i * 100 - 900)
-            travel.locationManager(manager, didUpdateLocations: [
-                fix(city, offset), fix(prior, offset - 30), fix(prior, offset + 1, accuracy: 60000)
-            ])
+            travel.locationManager(
+                manager,
+                didUpdateLocations: [
+                    fix(city, offset), fix(prior, offset - 30), fix(prior, offset + 1, accuracy: 60000),
+                ])
             expect(city)
             if i == 0 { check(received?.kelvin == nil) }
             city.checkCurve(instant)
@@ -261,13 +269,14 @@ struct CycleTravelTests {
         // side of the date line, with the original city still in the batch.
         var source = stockholm
         for i in 0..<500 {
-            let destination = i.isMultiple(of: 10) ? kiritimati :
-                (i % 10 == 1 ? pagoPago : route[i % route.count])
+            let destination = i.isMultiple(of: 10) ? kiritimati : (i % 10 == 1 ? pagoPago : route[i % route.count])
             let offset = Double(i * 2 - 1100)
             useZone(i.isMultiple(of: 2) ? source : destination)
-            restart.locationManager(manager, didUpdateLocations: [
-                fix(source, offset - 1), fix(destination, offset), fix(source, offset - 2)
-            ])
+            restart.locationManager(
+                manager,
+                didUpdateLocations: [
+                    fix(source, offset - 1), fix(destination, offset), fix(source, offset - 2),
+                ])
             check(restart.latitude == destination.lat && restart.longitude == destination.lon)
             check(restart.message.isEmpty)
             let pending = destination.state(instant)
@@ -328,7 +337,9 @@ struct CycleTravelTests {
         check(restored.latitude == stockholm.lat && restored.message.isEmpty)
         restored.stop()
         print("PASS  Equal timestamp conflicts, duplicate refreshes, future fixes, batches and cached clock skew.")
-        print("PASS  \(route.count) travel handoffs, stale and invalid fixes, cache, restart, permission loss and recovery.")
+        print(
+            "PASS  \(route.count) travel handoffs, stale and invalid fixes, cache, restart, permission loss and recovery."
+        )
     }
 
     @MainActor static func main() {
@@ -340,7 +351,7 @@ struct CycleTravelTests {
             (newYork, "2026-03-08", 23), (newYork, "2026-11-01", 25),
             (lordHowe, "2026-04-05", 24.5), (lordHowe, "2026-10-04", 23.5),
             (saigon, "2026-12-21", 24), (kathmandu, "2026-02-28", 24),
-            (kiritimati, "2026-12-31", 24), (pagoPago, "2027-01-01", 24)
+            (kiritimati, "2026-12-31", 24), (pagoPago, "2027-01-01", 24),
         ]
         let total = days.reduce(0) { $0 + checkDay($1.0, $1.1, hours: $1.2) }
         print("PASS  \(days.count) full days, \(total) five-second intervals, 720 deadlines per hourly fade.")

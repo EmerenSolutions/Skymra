@@ -1,20 +1,27 @@
-// Compiled only against the isolated source copies made by run.py.
+// Compiled instead of Sources/DisplayPlatform.swift.
 import Foundation
 
+typealias DisplayPlatform = Fixture
+
 enum Fixture {
+    static let home = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        .appendingPathComponent("state", isDirectory: true)
+    static let build = ProcessInfo.processInfo.environment["TEST_OS_BUILD"]
+    static func settle(_ microseconds: UInt32) {}  // Mock writes are synchronous.
+
     static let fault = CommandLine.arguments[1]
     static let version = OperatingSystemVersion(
         majorVersion: fault == "old" ? 26 : (fault == "new" ? 28 : 27), minorVersion: 3, patchVersion: 0
     )
     static func load() -> Bool { fault != "framework" }
-    static func night(_ enabled: Bool, mode: Int = 0, available: Bool = true) -> [String:Any] {
+    static func night(_ enabled: Bool, mode: Int = 0, available: Bool = true) -> [String: Any] {
         ["BlueReductionEnabled": enabled, "BlueReductionMode": mode, "BlueReductionAvailable": available]
     }
 
     // Only the three local NSObject subclasses can ever reach dynamic dispatch.
     static let clients: [String: NSObject.Type] = [
         "CBBlueLightClient": MockNight.self, "CBTrueToneClient": MockTone.self,
-        "BrightnessSystemClient": MockProperties.self
+        "BrightnessSystemClient": MockProperties.self,
     ]
     static func resolve(_ name: String) -> AnyClass? {
         fault == "missing-" + name ? nil : clients[name]
@@ -35,31 +42,40 @@ enum Fixture {
             "ColorAdaptationMode": 1,
             "ColorAdaptationEnabled": true,
             "LabShift": ["a": Float(-4.5), "b": 2.1],
-            Brightness.target: ["BlueLightReductionCCTTargetValue": Float(2700),
-                                "BlueLightReductionCCTTargetPeriod": Float(-1),
-                                "BlueLightReductionCCTTargetCommit": false] as [String: Any],
-            Brightness.factor: ["BlueLightReductionFactorValue": Float(0),
-                                "BlueLightReductionFactorFadePeriod": Float(0)],
-            "ColorRamp": ["ColorRampWhitePointTarget": [0.46, 0.41]]
+            Brightness.target: [
+                "BlueLightReductionCCTTargetValue": Float(2700),
+                "BlueLightReductionCCTTargetPeriod": Float(-1),
+                "BlueLightReductionCCTTargetCommit": false,
+            ] as [String: Any],
+            Brightness.factor: [
+                "BlueLightReductionFactorValue": Float(0),
+                "BlueLightReductionFactorFadePeriod": Float(0),
+            ],
+            "ColorRamp": ["ColorRampWhitePointTarget": [0.46, 0.41]],
         ]
         if fault.hasPrefix("absent-") { values.removeValue(forKey: String(fault.dropFirst(7))) }
         switch fault {
         case "scheduled": values["CBBlueReductionStatus"] = night(false, mode: 1)
         case "unavailable": values["CBBlueReductionStatus"] = night(false, available: false)
         case "invalid-flag": values["ColorAdaptationEnabled"] = 2
-        case "reversed": values[Brightness.range] = [Float(6500),4100,2700]
+        case "reversed": values[Brightness.range] = [Float(6500), 4100, 2700]
         case "bad-lab": values["LabShift"] = ["a": Float.nan, "b": 0]
-        case "bad-factor": values[Brightness.factor] = ["BlueLightReductionFactorValue": Float(2),
-                                                      "BlueLightReductionFactorFadePeriod": Float(0)]
+        case "bad-factor":
+            values[Brightness.factor] = [
+                "BlueLightReductionFactorValue": Float(2),
+                "BlueLightReductionFactorFadePeriod": Float(0),
+            ]
         case "bad-target":
-            var target = values[Brightness.target] as! [String:Any]
+            var target = values[Brightness.target] as! [String: Any]
             target["BlueLightReductionCCTTargetValue"] = Float.infinity
             values[Brightness.target] = target
         case "active", "foreign":
             values["CBBlueReductionStatus"] = night(true)
             values[Brightness.range] = Engine.span
-            values[Brightness.factor] = ["BlueLightReductionFactorValue": Float(1),
-                                        "BlueLightReductionFactorFadePeriod": Float(-1)]
+            values[Brightness.factor] = [
+                "BlueLightReductionFactorValue": Float(1),
+                "BlueLightReductionFactorFadePeriod": Float(-1),
+            ]
         case "bad-range": values[Brightness.range] = [Float(2700), 6500]
         case "bad-mapping": values[Brightness.mapping] = [1: Float(0), 2: 0.4]
         case "bad-white": values["ColorRamp"] = ["ColorRampWhitePointTarget": [0.9, 0.9]]
@@ -78,7 +94,7 @@ enum Fixture {
     static var restoreReads = 0
     static var journalExists: Bool { FileManager.default.fileExists(atPath: Engine.journal.path) }
     static var nightOn: Bool {
-        (values["CBBlueReductionStatus"] as? [String:Any])?["BlueReductionEnabled"] as? Bool == true
+        (values["CBBlueReductionStatus"] as? [String: Any])?["BlueReductionEnabled"] as? Bool == true
     }
 
     static func read(_ key: String) -> AnyObject? {
@@ -97,8 +113,9 @@ enum Fixture {
         // The baseline and subsequent recovery reads stay valid. Inject only
         // while deep mode is active, after the target has been set.
         if key == "ColorRamp", nightOn,
-           let target = values[Brightness.target] as? [String:Any],
-           target["BlueLightReductionCCTTargetValue"] as? Float == 2100 {
+            let target = values[Brightness.target] as? [String: Any],
+            target["BlueLightReductionCCTTargetValue"] as? Float == 2100
+        {
             if fault == "lost-white" { injected = true; return nil }
             if fault == "excess-white" {
                 injected = true
@@ -112,8 +129,9 @@ enum Fixture {
         precondition(journalExists, "Attempted a write before creating the test journal")
         writes += 1
         if !injected, fault == "exit-" + key, nightOn,
-           let target = values[Brightness.target] as? [String:Any],
-           target["BlueLightReductionCCTTargetValue"] as? Float == 2100 {
+            let target = values[Brightness.target] as? [String: Any],
+            target["BlueLightReductionCCTTargetValue"] as? Float == 2100
+        {
             injected = true
             return true
         }
@@ -127,14 +145,16 @@ enum Fixture {
         }
         // The initial neutral target may work even when a later target is ignored.
         if ["ignore-evening", "queued"].contains(fault), key == Brightness.target,
-           let settings = value as? [String:Any],
-           settings["BlueLightReductionCCTTargetValue"] as? Float == 3400 {
+            let settings = value as? [String: Any],
+            settings["BlueLightReductionCCTTargetValue"] as? Float == 3400
+        {
             injected = true
             return true
         }
         if fault == "queued", key == Brightness.target,
-           let settings = value as? [String:Any],
-           let k = settings["BlueLightReductionCCTTargetValue"] as? Float {
+            let settings = value as? [String: Any],
+            let k = settings["BlueLightReductionCCTTargetValue"] as? Float
+        {
             precondition(k != 3100 && k != 3150, "Applied a queued command after ERROR")
         }
         if fault == "cannot-restore", key == Brightness.range, value as? [Float] == original[key] as? [Float] {
@@ -146,14 +166,16 @@ enum Fixture {
         // Distinguish a live 2700 K fallback from the original 2700 K target
         // written later during recovery, after Night Shift has been disabled.
         if nightOn, key == Brightness.target,
-           let target = value as? [String:Any],
-           let k = target["BlueLightReductionCCTTargetValue"] as? Float {
+            let target = value as? [String: Any],
+            let k = target["BlueLightReductionCCTTargetValue"] as? Float
+        {
             activeTargets.append(k)
             guard fault == "excess-white", injected, k == 2700 else { return true }
-            fallback = values["ColorAdaptationEnabled"] as? Bool == false
+            fallback =
+                values["ColorAdaptationEnabled"] as? Bool == false
                 && values["ColorAdaptationMode"] as? Int == original["ColorAdaptationMode"] as? Int
-                && values[Brightness.mapping] as? [Int:Float] == original[Brightness.mapping] as? [Int:Float]
-                && values["LabShift"] as? [String:Float] == original["LabShift"] as? [String:Float]
+                && values[Brightness.mapping] as? [Int: Float] == original[Brightness.mapping] as? [Int: Float]
+                && values["LabShift"] as? [String: Float] == original["LabShift"] as? [String: Float]
         }
         return true
     }
@@ -191,20 +213,24 @@ struct Compatibility {
         let steps = (2090...2100).reversed().map { Double($0) }
         for step in steps { try engine.apply(step) }
         guard Fixture.labWrites == 1, Fixture.activeTargets == steps.map(Float.init) else {
-            throw DisplayIssue("Expected 1 Lab shift and 11 CCT targets, got \(Fixture.labWrites) and \(Fixture.activeTargets)")
+            throw DisplayIssue(
+                "Expected 1 Lab shift and 11 CCT targets, got \(Fixture.labWrites) and \(Fixture.activeTargets)")
         }
-        let expected = Fixture.values["LabShift"] as! [String:Float]
+        let expected = Fixture.values["LabShift"] as! [String: Float]
         Fixture.values["LabShift"] = Fixture.original["LabShift"]
         try engine.apply(2089.875)
-        guard Fixture.labWrites == 2, Fixture.values["LabShift"] as? [String:Float] == expected,
-              Fixture.activeTargets.last == 2089.875 else { throw DisplayIssue("Lab repair failed") }
+        guard Fixture.labWrites == 2, Fixture.values["LabShift"] as? [String: Float] == expected,
+            Fixture.activeTargets.last == 2089.875
+        else { throw DisplayIssue("Lab repair failed") }
         try engine.apply(2089.875, force: true)
         guard Fixture.labWrites == 3 else { throw DisplayIssue("Skipped forced Lab correction") }
         Fixture.values["LabShift"] = Fixture.original["LabShift"]
         try engine.apply(2089.875, revalidate: true)
-        guard Fixture.values["LabShift"] as? [String:Float] == expected else { throw DisplayIssue("Lab sync failed") }
+        guard Fixture.values["LabShift"] as? [String: Float] == expected else { throw DisplayIssue("Lab sync failed") }
         try engine.apply(2500)
-        guard Fixture.values["LabShift"] as? [String:Float] != expected else { throw DisplayIssue("Skipped changed strength") }
+        guard Fixture.values["LabShift"] as? [String: Float] != expected else {
+            throw DisplayIssue("Skipped changed strength")
+        }
         try engine.restore()
         guard !Fixture.journalExists, NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original)
         else { throw DisplayIssue("Lab restoration failed") }
@@ -212,10 +238,9 @@ struct Compatibility {
 
     static func main() {
         // This fixture cannot compile against the unmodified production sources.
-        precondition(Engine.home == Brightness.offlineDirectory)
+        precondition(Engine.home.path == FileManager.default.currentDirectoryPath + "/state")
         if Fixture.fault == "bounded-lab" {
-            do { try labSteps(); print("LAB OK") }
-            catch { print(error); exit(1) }
+            do { try labSteps(); print("LAB OK") } catch { print(error); exit(1) }
             return
         }
         if CommandLine.arguments.contains("--check") {

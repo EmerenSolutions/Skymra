@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "indentation": { "spaces": 4 },
+  "lineLength": 120,
+  "rules": {
+    "FileScopedDeclarationPrivacy": false,
+    "GroupNumericLiterals": false,
+    "OneVariableDeclarationPerLine": false,
+    "UseSynthesizedInitializer": false
+  }
+}

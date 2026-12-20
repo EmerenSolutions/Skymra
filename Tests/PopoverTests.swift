@@ -12,9 +12,10 @@ struct PopoverTests {
         let raster = renderer.cgImage!
         let width = raster.width, height = raster.height
         precondition(width == Int(336 * scale) && height == Int(175 * scale))
-        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.draw(raster, in: CGRect(x: 0, y: 0, width: width, height: height))
         return Data(bytes: context.data!, count: width * height * 4)
     }
@@ -48,7 +49,8 @@ struct PopoverTests {
                     let url = URL(fileURLWithPath: path).appendingPathComponent(name + ".png")
                     guard let reference = NSImage(contentsOf: url) else { fatalError("Missing " + url.path) }
                     precondition(retina == pixels(reference, scale: 2), "Retina pixels changed for " + name)
-                    precondition(pixels(image, scale: 1) == pixels(reference, scale: 1), "1x pixels changed for " + name)
+                    precondition(
+                        pixels(image, scale: 1) == pixels(reference, scale: 1), "1x pixels changed for " + name)
                 }
                 let view = NSHostingView(rootView: SkymraPopover(model: model))
                 let size = view.fittingSize
@@ -64,10 +66,10 @@ struct PopoverTests {
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 let scale = Double(bitmap.pixelsWide) / size.width
                 func light(_ y: Double) -> CGFloat {
-                    let color = bitmap.colorAt(x: Int(182*scale), y: Int(y*scale))!.usingColorSpace(.sRGB)!
+                    let color = bitmap.colorAt(x: Int(182 * scale), y: Int(y * scale))!.usingColorSpace(.sRGB)!
                     return color.redComponent + color.greenComponent + color.blueComponent
                 }
-                precondition(abs(light(34)-light(120)) > 0.1, "Missing landscape for " + name)
+                precondition(abs(light(34) - light(120)) > 0.1, "Missing landscape for " + name)
             }
         }
         model.settingsVisible = true

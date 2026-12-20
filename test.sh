@@ -9,7 +9,7 @@ for zone in Europe/Stockholm America/New_York Asia/Ho_Chi_Minh Pacific/Auckland;
     echo "$zone"
     TZ="$zone" "$work/solar"
 done
-xcrun swiftc -swift-version 5 -O Sources/{Brightness,Engine,UpdateHealth}.swift Tests/WarmthTests.swift -o "$work/warmth"
+xcrun swiftc -swift-version 5 -O Sources/{Brightness,Engine,UpdateHealth,DisplayPlatform}.swift Tests/WarmthTests.swift -o "$work/warmth"
 "$work/warmth"
 ./Tests/cycle-travel.sh
 ./Tests/Lifecycle/run.sh

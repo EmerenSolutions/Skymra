@@ -16,36 +16,46 @@ struct SolarState {
 
 enum Solar {
     private static let day = 86_400.0
-    private static let epoch = 946_728_000.0 // J2000 at noon UTC
+    private static let epoch = 946_728_000.0  // J2000 at noon UTC
     private static let rad = Double.pi / 180
     private static let turn = 2 * Double.pi
     private static let horizon = sin(-0.8333 * rad)
     private static let neutral = 6500.0
     private static let warmest = 1900.0
 
-    static func state(at date: Date, latitude: Double, longitude: Double,
-                      evening: Int, night: Int) -> SolarState {
-        let plan = Plan(center: date, latitude: latitude, longitude: longitude,
-                        evening: evening, night: night)
+    /// Compute the display target and next wakeup. A fade needs intermediate
+    /// updates even when the next user-visible solar event is hours away.
+    static func state(
+        at date: Date, latitude: Double, longitude: Double,
+        evening: Int, night: Int
+    ) -> SolarState {
+        let plan = Plan(
+            center: date, latitude: latitude, longitude: longitude,
+            evening: evening, night: night)
         let now = date.timeIntervalSince1970
         let position = plan.position(at: now)
         // Keep internal rechecks separate from actual events shown in the menu.
         let event = position.next.map { Date(timeIntervalSince1970: $0.time) }
         let deadline = event ?? date.addingTimeInterval(6 * 3600)
-        return SolarState(kelvin: position.value >= neutral ? nil : position.value,
-                          phase: position.phase,
-                          nextChange: position.moving ? min(deadline, date.addingTimeInterval(5)) : deadline,
-                          nextEvent: event, nextLabel: position.next?.label ?? plan.fallbackLabel,
-                          sunrise: plan.sunrise, sunset: plan.sunset)
+        return SolarState(
+            kelvin: position.value >= neutral ? nil : position.value,
+            phase: position.phase,
+            nextChange: position.moving ? min(deadline, date.addingTimeInterval(5)) : deadline,
+            nextEvent: event, nextLabel: position.next?.label ?? plan.fallbackLabel,
+            sunrise: plan.sunrise, sunset: plan.sunset)
     }
 
-    // The local calendar affects the plot boundaries only. A DST day can be 23 or 25 hours.
-    static func curve(on date: Date, latitude: Double, longitude: Double,
-                      evening: Int, night: Int) -> [Double] {
-        let interval = Calendar.autoupdatingCurrent.dateInterval(of: .day, for: date)
+    /// The local calendar affects the plot boundaries only. A DST day can be 23 or 25 hours.
+    static func curve(
+        on date: Date, latitude: Double, longitude: Double,
+        evening: Int, night: Int
+    ) -> [Double] {
+        let interval =
+            Calendar.autoupdatingCurrent.dateInterval(of: .day, for: date)
             ?? DateInterval(start: date, duration: day)
-        let plan = Plan(center: interval.start.addingTimeInterval(interval.duration / 2),
-                        latitude: latitude, longitude: longitude, evening: evening, night: night)
+        let plan = Plan(
+            center: interval.start.addingTimeInterval(interval.duration / 2),
+            latitude: latitude, longitude: longitude, evening: evening, night: night)
         return (0...144).map { i in
             let t = interval.start.timeIntervalSince1970 + interval.duration * Double(i) / 144
             let k = plan.position(at: t).value
@@ -112,8 +122,8 @@ enum Solar {
             for (i, event) in edges.enumerated() {
                 let t = event.time
                 // A missing distant edge means polar day/night. Cap either ramp at eight hours.
-                let before = i == 0 ? day : min(day, t - edges[i-1].time)
-                let after = i+1 == edges.count ? day : min(day, edges[i+1].time - t)
+                let before = i == 0 ? day : min(day, t - edges[i - 1].time)
+                let after = i + 1 == edges.count ? day : min(day, edges[i + 1].time - t)
                 // Compress overlapping ramps on exceptionally short days and nights.
                 let half = min(1800, before / 4, after / 4)
                 if event.rising {
@@ -134,7 +144,7 @@ enum Solar {
             }
             let end = anchors[i]
             guard i > 0 else { return (end.value, false, end, fallbackPhase) }
-            let start = anchors[i-1]
+            let start = anchors[i - 1]
             guard start.value != end.value else { return (start.value, false, end, start.phase) }
             if time == start.time { return (start.value, true, end, start.phase) }
             let f = (time - start.time) / (end.time - start.time)

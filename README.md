@@ -86,6 +86,8 @@ SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" ./install.sh
 
 ## Development
 
+Run `./Tools/quality.sh setup` once to download and verify SwiftLint. Use `./Tools/quality.sh` to check style and `./Tools/quality.sh format` to apply the Swift formatter. Run `./test.sh` for offline tests. See [AGENTS.md](AGENTS.md) for engineering and release guidance.
+
 Run `./build.sh` to build without installing. It prints the app path under your local cache. The release version is in `Info.plist`. Build numbers are local and increment on every successful build.
 
 Run `./test.sh` in a macOS desktop session with Python 3.8 or newer. Tests cover solar cycles, simulated travel and sleep, controller failures, the menu artwork and [display compatibility](Tests/Compatibility/README.md). They use simulated display services and leave the real display alone.

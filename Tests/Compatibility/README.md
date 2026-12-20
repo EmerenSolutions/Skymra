@@ -2,7 +2,7 @@
 
 From the Skymra directory, run `python3 Tests/Compatibility/run.py` on macOS with the Swift command line tools. No installed copy of Skymra is needed.
 
-The runner makes temporary Swift source copies in a unique directory under `/private/tmp`. It substitutes the OS version and build, framework loader, class and method lookup, state directory and settling delays before compilation. The fixture exposes only local NSObject subclasses. The engine's signature checks, dynamic calls, command handling, journal and restore checks run against those objects. Every mock write requires an existing test journal. The test removes the temporary directory on exit.
+The runner compiles the production engine, brightness logic and update checks with a test implementation of DisplayPlatform. It excludes the live adapter and rejects direct access to private framework loaders and real preference paths. The executable and state live in a unique directory under /private/tmp. The fixture exposes only local NSObject subclasses. The engine's signature checks, dynamic calls, command handling, journal and restore checks run against those objects. Every mock write requires an existing test journal. The test removes the temporary directory on exit.
 
 - `PASS` means the control worked or the worker rejected the simulated fault as expected. The restoration failure case requires retaining the temporary recovery journal.
 - `GAP` means a mock setter returned success without changing its value and the worker still reported OK. The test returns a nonzero exit code for gaps.

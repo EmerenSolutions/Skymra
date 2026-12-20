@@ -52,9 +52,10 @@ let result = element(source.prefix(4), body)
 
 func pixels(_ image: CGImage) -> Data {
     let width = image.width, height = image.height
-    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
     return Data(bytes: context.data!, count: width * height * 4)
 }

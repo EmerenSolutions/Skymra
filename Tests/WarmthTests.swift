@@ -4,10 +4,13 @@ import Foundation
 @main
 struct WarmthTests {
     static func main() {
-        func near(_ value: Double, _ expected: Double, tolerance: Double = 1e-10,
-                  line: UInt = #line) {
-            precondition(abs(value - expected) < tolerance,
-                         "Line \(line) expected \(expected), got \(value)")
+        func near(
+            _ value: Double, _ expected: Double, tolerance: Double = 1e-10,
+            line: UInt = #line
+        ) {
+            precondition(
+                abs(value - expected) < tolerance,
+                "Line \(line) expected \(expected), got \(value)")
         }
 
         // Verify both clamps, calibration knots and interpolation between them.
@@ -40,12 +43,13 @@ struct WarmthTests {
         // Replay the accelerated 2041 K to 1937 K handoff. The measured
         // software target was already close to the warmest allowed value.
         let prior = Float(Warmth.strength(2040.671))
-        let jump = Warmth.bounded(Warmth.strength(1936.714),previous:prior,
-                                  x:0.5321338772773743,y:0.4103507995605469)
-        precondition(jump >= prior && jump-prior < 0.02)
-        precondition(Warmth.bounded(0.94,previous:-1,x:0.3127,y:0.329) <= 0.45)
-        precondition(Warmth.bounded(0.94,previous:prior,x:0.538917,y:0.408157) == prior)
-        precondition(Warmth.bounded(0.25,previous:prior,x:0.538917,y:0.408157) == 0.25)
+        let jump = Warmth.bounded(
+            Warmth.strength(1936.714), previous: prior,
+            x: 0.5321338772773743, y: 0.4103507995605469)
+        precondition(jump >= prior && jump - prior < 0.02)
+        precondition(Warmth.bounded(0.94, previous: -1, x: 0.3127, y: 0.329) <= 0.45)
+        precondition(Warmth.bounded(0.94, previous: prior, x: 0.538917, y: 0.408157) == prior)
+        precondition(Warmth.bounded(0.25, previous: prior, x: 0.538917, y: 0.408157) == 0.25)
 
         // Fractional temperatures occur throughout the solar ramp.
         for i in 19000..<26000 {

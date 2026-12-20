@@ -13,42 +13,17 @@ OS_BUILD = "26C62"
 LIMITED_STEPS = [str(k) for k in range(2099, 2089, -1)] + ["sync 1900", "2700.125", "2700.375", "2500"]
 
 
-def replace_once(source, before, after):
-    if source.count(before) != 1:
-        raise RuntimeError(f"Refusing to compile: fixture requires exactly one {before!r}")
-    return source.replace(before, after)
-
-
 def build(root):
-    # Leave signature validation, IMP calls, baseline capture and engine protocol intact.
-    api = (SOURCES / "Brightness.swift").read_text()
-    engine = (SOURCES / "Engine.swift").read_text()
-    health = replace_once((SOURCES / "UpdateHealth.swift").read_text(),
-                          "static let currentBuild: String? = systemBuild()",
-                          'static let currentBuild: String? = ProcessInfo.processInfo.environment["TEST_OS_BUILD"]')
-    for before, after in [
-        ("ProcessInfo.processInfo.operatingSystemVersion", "Fixture.version"),
-        ('dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY) != nil',
-         "Fixture.load()"),
-        ("NSClassFromString(name)", "Fixture.resolve(name)"),
-        ("class_getInstanceMethod(cls, NSSelectorFromString(method))", "Fixture.method(cls, method)"),
-    ]:
-        api = replace_once(api, before, after)
-    api += f'\nextension Brightness {{ static let offlineDirectory = URL(fileURLWithPath: "{root}/state", isDirectory: true) }}\n'
-    engine = replace_once(engine, '''FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Skymra", isDirectory:true)''', "Brightness.offlineDirectory")
-    combined = "\n".join((api, health, engine))
-    for forbidden in ("dlopen", "dlsym", "NSClassFromString", "objc_getClass", "CoreBrightness.framework",
+    # Compile unchanged production logic without linking the live display adapter.
+    sources = [SOURCES / name for name in ("Brightness.swift", "Engine.swift", "UpdateHealth.swift")]
+    combined = "\n".join(path.read_text() for path in sources)
+    for forbidden in ("usleep", "dlopen", "dlsym", "NSClassFromString", "objc_getClass", "CoreBrightness.framework",
                       "applicationSupportDirectory", "userDomainMask", "UserDefaults", "NSHomeDirectory"):
         if forbidden in combined:
             raise RuntimeError(f"Refusing to compile: found {forbidden}")
-    # Mock writes are synchronous. Avoid production settling delays.
-    combined = combined.replace("usleep(", "skipDelay(") + "\nprivate func skipDelay(_ usec: UInt32) {}\n"
-    driver = root / "Offline.swift"
-    driver.write_text(combined)
     executable = root / "compatibility"
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", "-O",
-                    str(driver), str(HERE / "Fixture.swift"), "-o", str(executable)], cwd=root, check=True)
+                    *map(str, sources), str(HERE / "Fixture.swift"), "-o", str(executable)], cwd=root, check=True)
     return executable
 
 

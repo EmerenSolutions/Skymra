@@ -109,7 +109,7 @@ final class NSImage {
 }
 enum StatusIcon {
     static func image(enabled: Bool) -> NSImage {
-        NSImage(systemSymbolName: enabled ? "on" : "off", accessibilityDescription:"Skymra")!
+        NSImage(systemSymbolName: enabled ? "on" : "off", accessibilityDescription: "Skymra")!
     }
 }
 struct SkymraPopover { let model: PanelModel }
