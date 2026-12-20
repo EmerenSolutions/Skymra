@@ -61,6 +61,8 @@ Quit Skymra from the gear menu before updating. Get the new ZIP from [Releases](
 
 To uninstall, disable **Open at login**, quit, confirm that your colors are back to normal and move Skymra from its Applications folder to Trash.
 
+Turning Skymra off or quitting keeps the last location for offline use. To remove just that saved location after quitting, run `defaults delete io.emeren.skymra lastSolarLocation`. Skymra will need a new fix next time.
+
 On a new macOS build, Skymra verifies the first ordinary warmth and restore cycle. If a check fails, the menu shows a warning. If warmth remains after quitting, keep the app installed and run this recovery command with Skymra closed.
 
 ```sh
