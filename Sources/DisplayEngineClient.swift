@@ -9,7 +9,7 @@ final class DisplayEngineClient {
     private(set) var restoration: RestorationState = .restoring
     private(set) var issue = ""
     private(set) var warning = ""
-    private(set) var lastSent: Double?
+    private(set) var confirmedTarget: Double?
     private var child: Process?
     private var recovery: Process?
     private var input: FileHandle?
@@ -17,12 +17,19 @@ final class DisplayEngineClient {
     private var startupFailed = false
     private var stopped = false
     private var cleanupRequested = false
+    private enum Request { case startup, restore, target(Double) }
+    private var pending: Request?
     private var sequence: UInt64 = 0
-    private var pending: UInt64?
-    private var deadline: DispatchWorkItem?
+    private var queued: (value: Double, revalidate: Bool)?
+    private let deadline = DispatchSource.makeTimerSource(queue: .main)
+    private var expires = DispatchTime.distantFuture
     private let timeout: TimeInterval
 
-    init(timeout: TimeInterval = 5) { self.timeout = timeout }
+    init(timeout: TimeInterval = 5) {
+        self.timeout = timeout
+        deadline.setEventHandler { [weak self] in self?.checkDeadline() }
+        deadline.activate()
+    }
 
     func start() {
         guard child == nil, !stopped else { return }
@@ -41,7 +48,7 @@ final class DisplayEngineClient {
         child = worker
         input = commands.fileHandleForWriting
         ready = false
-        awaitConfirmation()
+        awaitConfirmation(.startup)
         let reader = events.fileHandleForReading
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var partial = ""
@@ -63,18 +70,22 @@ final class DisplayEngineClient {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.child === worker, !self.stopped else { return }
                 let wasReady = self.ready
+                let draining = self.input == nil
                 self.child = nil
                 self.input = nil
                 self.ready = false
-                // Retry can arrive after a startup ERROR but before the
-                // process has released Control.lock. Honor it once on exit.
-                if self.startupFailed && self.pending != nil {
+                // Retry during a failed startup or while draining a timed-out
+                // worker must wait for that process to release Control.lock.
+                if (self.startupFailed || draining) && self.checkPendingRetry() {
                     self.start()
                 } else {
                     self.fail(self.issue.isEmpty ? "Display controller stopped. Check your settings." : self.issue)
                     // Exit 1 is the engine's deliberate refusal after checking
                     // recovery. A weaker crash classifier must not override it.
-                    if wasReady && (worker.terminationReason == .uncaughtSignal || worker.terminationStatus != 1) {
+                    let cleanEOF = draining && worker.terminationReason == .exit && worker.terminationStatus == 0
+                    if wasReady && !cleanEOF
+                        && (worker.terminationReason == .uncaughtSignal || worker.terminationStatus != 1)
+                    {
                         self.recoverAfterExit()
                     }
                 }
@@ -95,7 +106,7 @@ final class DisplayEngineClient {
                 guard let self, self.recovery === finished, !self.stopped else { return }
                 self.recovery = nil
                 // A manual retry queued during recovery has its own deadline.
-                if self.pending != nil {
+                if self.checkPendingRetry() {
                     self.start()
                 } else if finished.terminationReason != .exit || finished.terminationStatus != 0 {
                     self.fail("Automatic display recovery failed. Check Displays and retry.")
@@ -112,32 +123,38 @@ final class DisplayEngineClient {
         }
     }
 
-    /// The caller recomputes the latest solar target on acknowledgement.
-    /// Never queue new warmth behind an unconfirmed restore.
+    /// Keep one target in the pipe and only the latest replacement in memory.
+    /// Off takes priority and invalidates both. After restoration the caller
+    /// recomputes the current schedule instead of replaying an old request.
     func send(_ value: Double?, revalidate: Bool = false) {
-        guard ready, pending == nil, issue.isEmpty, !stopped else { return }
-        guard let value else {
-            if lastSent != nil { requestRestore() }
+        guard ready, issue.isEmpty, !stopped else { return }
+        if case .target(let current) = pending {
+            guard let value else { requestRestore(); return }
+            let sync = revalidate || queued?.revalidate == true
+            queued = sync || current != value ? (value, sync) : nil
             return
         }
-        guard revalidate || value != lastSent else { return }
-        let target = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
-        if write((revalidate ? "sync " : "") + target) {
-            lastSent = value
-            restoration = .active
+        guard pending == nil else { return }
+        guard let value else {
+            if confirmedTarget != nil { requestRestore() }
+            return
         }
+        guard revalidate || value != confirmedTarget else { return }
+        let target = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
+        awaitConfirmation(.target(value))
+        _ = write("set \(sequence) " + (revalidate ? "sync " : "") + target)
     }
 
-    /// Only a user action can release an error latch. A lost acknowledgement
-    /// requires another identified restore even if the switch is already off.
+    /// Only a user action can release an error latch. A timed-out helper
+    /// cannot be reused, even if a delayed success arrives during Retry.
     func retry() {
         guard !issue.isEmpty, !stopped else { return }
         issue = ""
         warning = ""
         cleanupRequested = false
-        guard recovery == nil else { awaitConfirmation(); return }
+        guard recovery == nil else { awaitConfirmation(.startup); return }
         guard child != nil else { start(); return }
-        guard ready else { awaitConfirmation(); return }
+        guard ready, input != nil else { awaitConfirmation(.startup); return }
         guard write("retry") else { return }
         if restoration == .failed { requestRestore() }
     }
@@ -155,52 +172,92 @@ final class DisplayEngineClient {
 
     private func requestRestore() {
         warning = ""
-        lastSent = nil
-        awaitConfirmation()
-        if let pending { _ = write("off \(pending)") }
+        confirmedTarget = nil
+        queued = nil
+        awaitConfirmation(.restore)
+        _ = write("off \(sequence)")
     }
 
-    private func awaitConfirmation() {
-        deadline?.cancel()
+    /// One disarmed timer between requests. DispatchTime uses uptime, so
+    /// a sleeping Mac does not use up a suspended helper's response budget.
+    private func awaitConfirmation(_ request: Request) {
         sequence &+= 1
-        let request = sequence
         pending = request
+        expires = .now() + timeout
+        deadline.schedule(deadline: expires)
+        if case .target = request { return }
         restoration = .restoring
-        // DispatchTime uses uptime. A Mac going to sleep while restoring
-        // does not consume its response budget while the worker is suspended.
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.pending == request else { return }
-            self.fail("Display restoration timed out. Check Displays and retry.")
-            self.onChange()
+    }
+
+    private func checkDeadline() {
+        guard let pending else { return }
+        // A previously scheduled event may already be on the main queue.
+        guard DispatchTime.now() >= expires else {
+            deadline.schedule(deadline: expires)
+            return
         }
-        deadline = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: work)
+        // Stop sending immediately. EOF lets the worker restore if a delayed
+        // system call returns. Never kill it midway through a display write.
+        try? input?.close()
+        input = nil
+        let operation: String
+        switch pending {
+        case .target: operation = "adjustment"
+        case .startup: operation = "controller startup"
+        case .restore: operation = "restoration"
+        }
+        fail("Display \(operation) timed out. Check Displays and retry.")
+        onChange()
+    }
+
+    /// The main queue may receive process exit before an already due timer.
+    private func checkPendingRetry() -> Bool {
+        guard case .startup = pending else { return false }
+        if DispatchTime.now() >= expires { checkDeadline(); return false }
+        return true
     }
 
     private func cancelDeadline() {
-        deadline?.cancel()
-        deadline = nil
+        expires = .distantFuture
+        deadline.schedule(deadline: expires)
         pending = nil
+        queued = nil
     }
 
     private func fail(_ message: String) {
         cancelDeadline()
-        lastSent = nil
+        confirmedTarget = nil
         warning = ""
         issue = message
         restoration = .failed
     }
 
     private func handle(_ line: String) {
+        guard input != nil else { return }
+        if DispatchTime.now() >= expires { checkDeadline(); return }
         if line == "READY" && !ready {
+            guard case .startup = pending else { return }
             ready = true
-            guard pending != nil else { return }
             cancelDeadline()
             restoration = .idle
         } else if line.hasPrefix("RESTORED ") {
-            guard ready, let pending, line == "RESTORED \(pending)" else { return }
+            guard case .restore = pending, line == "RESTORED \(sequence)" else { return }
             cancelDeadline()
             restoration = .confirmed
+        } else if line.hasPrefix("APPLIED ") {
+            guard case .target(let value) = pending else { return }
+            let parts = line.split(separator: " ", maxSplits: 2)
+            guard parts.count >= 2, UInt64(parts[1]) == sequence else { return }
+            let next = queued
+            cancelDeadline()
+            confirmedTarget = value
+            restoration = .active
+            warning = parts.count == 3 ? String(parts[2]) : ""
+            if let next { send(next.value, revalidate: next.revalidate) }
+            // Recomputing a moving solar target for every reply would
+            // generate another command immediately. Only refresh the reading.
+            if issue.isEmpty { onFeedback() } else { onChange() }
+            return
         } else if line.hasPrefix("ERROR ") {
             startupFailed = !ready
             fail(String(line.dropFirst(6)))
@@ -209,13 +266,12 @@ final class DisplayEngineClient {
                 cleanupRequested = true
                 requestRestore()
             }
-        } else if !issue.isEmpty || lastSent == nil {
+        } else if !issue.isEmpty || confirmedTarget == nil {
             return
         } else {
-            // A warning is presentation only. Recomputing a moving solar
-            // target for every reply would generate another command immediately.
-            guard line.hasPrefix("WARN ") || line == "OK" else { return }
-            let message = line == "OK" ? "" : String(line.dropFirst(5))
+            // Asynchronous white-point warnings never acknowledge a command.
+            guard line.hasPrefix("WARN ") else { return }
+            let message = String(line.dropFirst(5))
             guard message != warning else { return }
             warning = message
             onFeedback()

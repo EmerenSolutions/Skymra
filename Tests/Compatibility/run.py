@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 SOURCES = HERE.parents[1] / "Sources"
 OS_BUILD = "26C62"
 # Mirror a continuing fade, revalidate, move above the limit, then return to it.
-LIMITED_STEPS = [str(k) for k in range(2099, 2089, -1)] + ["sync 1900", "2700.125", "2700.375", "2500"]
+LIMITED_STEPS = [str(k) for k in range(2099, 2089, -1)] + ["sync 1900", "2700.125", "2700.375", "set 88 2500"]
 
 
 def build(root):
@@ -141,7 +141,8 @@ def run(exe, fault, command, phase, message):
         targets = [2100, 2100, 2700, 2700.125, 2700.375, 2700]
         result &= (lines[:2] == ["READY", "OK"] and lines[-2] == "OK"
                    and len(lines[2:-2]) == 1 + len(LIMITED_STEPS)
-                   and all(line.startswith("WARN ") and message in line for line in lines[2:-2])
+                   and all(line.startswith("WARN ") and message in line for line in lines[2:-3])
+                   and lines[-3].startswith("APPLIED 88 ") and message in lines[-3]
                    and lines[-1].startswith("FALLBACK true ") and json.loads(lines[-1].split(" ", 2)[2]) == targets)
     elif phase == "success":
         result &= lines == ["READY", "OK"]
@@ -153,6 +154,28 @@ def run(exe, fault, command, phase, message):
                   "leaving": ["READY", "OK"]}.get(phase, ["READY"])
         result &= lines[:-1] == prefix and lines[-1].startswith("ERROR ") and message in lines[-1]
     return ("PASS", "") if result else ("FAIL", child.stdout)
+
+
+def identified_commands(exe):
+    root = exe.parent
+    directory = root / "state"
+    marker = directory / "VerifiedOSBuild"
+    env = {"HOME": str(root), "CFFIXED_USER_HOME": str(root), "TEST_OS_BUILD": OS_BUILD}
+    for fault, commands, replies in [
+        ("control", "set 41 3400\nset 42 sync 2100\noff 43", ["APPLIED 41", "APPLIED 42", "RESTORED 43"]),
+        ("ignore-evening", "set 7 3400\nset 8 3000\noff 9", ["ERROR", "RESTORED 9"]),
+        ("control", "set 10 off", ["ERROR"]),
+        ("control", "set bad 3000", ["ERROR"]),
+    ]:
+        child = subprocess.run([exe, fault], cwd=root, env=env, text=True, capture_output=True,
+                               input=commands + "\n", timeout=10)
+        lines = child.stdout.splitlines()
+        observed = ["ERROR" if line.startswith("ERROR ") else line for line in lines[1:-1]]
+        okay = (child.returncode == 0 and lines[:1] == ["READY"] and observed == replies
+                and lines[-1].endswith(f" {str(fault == 'ignore-evening').lower()} false true")
+                and not (directory / "Display.json").exists())
+        yield "identified-" + commands.splitlines()[0], okay, child.stdout + child.stderr
+        marker.unlink(missing_ok=True)
 
 
 def diagnostics(exe):
@@ -252,7 +275,7 @@ def main():
     counts = dict(PASS=0, GAP=0, FAIL=0)
     with tempfile.TemporaryDirectory(prefix="skymra-compat-", dir="/private/tmp") as tmp:
         exe = build(Path(tmp))
-        for checks in (diagnostics, updates, recovery):
+        for checks in (diagnostics, updates, recovery, identified_commands):
             for name, okay, details in checks(exe):
                 counts["PASS" if okay else "FAIL"] += 1
                 if not okay:

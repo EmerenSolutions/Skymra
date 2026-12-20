@@ -365,6 +365,31 @@ final class Engine {
         return false
     }
 
+    private static let limitWarning = "Limited to 2700 K to protect the warmth limit."
+
+    /// The menu sends "set <id> <target>" or "set <id> sync <target>".
+    /// Echo the ID only after verification, including any protective limit.
+    /// Plain temperatures and sync remain available to command-line clients.
+    private func applyCommand(_ line: String) throws {
+        var command = line[...]
+        var request: UInt64?
+        if command.hasPrefix("set ") {
+            let parts = command.dropFirst(4).split(separator: " ", maxSplits: 1)
+            guard parts.count == 2, let id = UInt64(parts[0]) else { throw DisplayIssue("Invalid command.") }
+            request = id
+            command = parts[1]
+        }
+        let sync = command.hasPrefix("sync ")
+        if sync { command = command.dropFirst(5) }
+        guard let kelvin = Double(command) else { throw DisplayIssue("Invalid command.") }
+        try apply(kelvin, revalidate: sync)
+        if let request {
+            print("APPLIED \(request)" + (limited ? " " + Self.limitWarning : ""))
+        } else {
+            print(limited ? "WARN " + Self.limitWarning : "OK")
+        }
+    }
+
     /// Runs the line-based helper protocol. Closing the command pipe triggers
     /// restoration even if the menu app exits unexpectedly. Recovery-only mode
     /// restores pending settings during initialization and skips the command loop.
@@ -388,7 +413,7 @@ final class Engine {
                 var running = true
                 while running {
                     running = try autoreleasepool { () throws -> Bool in
-                        if try engine.check() { print("WARN Limited to 2700 K to protect the warmth limit.") }
+                        if try engine.check() { print("WARN " + limitWarning) }
                         let timeout: Int32 =
                             engine.deep ? Int32(ceil(max(0, engine.nextCheck - engine.uptime) * 1000)) : -1
                         let result = poll(&input, 1, timeout)
@@ -414,14 +439,10 @@ final class Engine {
                                 if failed && line != "off" { continue }
                                 if line == "off" {
                                     try engine.restore()
-                                } else if line.hasPrefix("sync "), let k = Double(line.dropFirst(5)) {
-                                    try engine.apply(k, revalidate: true)
-                                } else if let k = Double(line) {
-                                    try engine.apply(k)
+                                    print("OK")
                                 } else {
-                                    throw DisplayIssue("Invalid command.")
+                                    try engine.applyCommand(line)
                                 }
-                                print(engine.limited ? "WARN Limited to 2700 K to protect the warmth limit." : "OK")
                             } catch {
                                 failed = true
                                 engine.health.cancelCycle()

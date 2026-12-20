@@ -255,7 +255,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         // at 10 K resolution and the menu bar tooltip retains 1 K resolution.
         let reading =
             issue.isEmpty && model.enabled
-            ? display.lastSent.map { warning.isEmpty ? $0 : max(2700, $0) } : nil
+            ? display.confirmedTarget.map { warning.isEmpty ? $0 : max(2700, $0) } : nil
         publish(\.kelvin, reading.map { Int(($0 / 10).rounded()) * 10 })
         let tip = "Skymra · " + (reading.map { "\(Int($0.rounded())) K" } ?? model.displayLabel)
         if item.button?.toolTip != tip { item.button?.toolTip = tip }
