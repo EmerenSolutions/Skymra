@@ -35,10 +35,14 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     private var loginNeedsApproval = false
     private var reflectingLoginStatus = false
     private var sleeping = false
+    private var screensAsleep = false
     private var sessionInactive = false
-    private var suspended: Bool { sleeping || sessionInactive }
+    private var suspended: Bool { sleeping || screensAsleep || sessionInactive }
     private var statusSymbol = ""
     private var revalidateDisplay = false
+    /// Keep the wake intent, never a temperature. The display, location
+    /// and helper acknowledgement may become available in any order.
+    private var wakePending = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         defaults.register(defaults: ["enabled": true, "evening": 3400, "night": 1900, "login": true])
@@ -96,7 +100,10 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         ] {
             center.addObserver(self, selector: #selector(wake), name: name, object: nil)
         }
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+        for name in [
+            NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification,
+        ] {
             center.addObserver(self, selector: #selector(sleepNow), name: name, object: nil)
         }
         NotificationCenter.default.addObserver(
@@ -141,6 +148,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
 
     @objc private func sleepNow(_ notification: Notification) {
         if notification.name == NSWorkspace.willSleepNotification { sleeping = true }
+        if notification.name == NSWorkspace.screensDidSleepNotification { screensAsleep = true }
         if notification.name == NSWorkspace.sessionDidResignActiveNotification { sessionInactive = true }
         schedule.stop()
         display.send(nil)
@@ -149,6 +157,12 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     @objc private func wake(_ notification: Notification) {
         // A screen waking up says nothing about system sleep or the active user.
         if notification.name == NSWorkspace.didWakeNotification { sleeping = false }
+        if notification.name == NSWorkspace.screensDidWakeNotification { screensAsleep = false }
+        if notification.name == NSWorkspace.didWakeNotification
+            || notification.name == NSWorkspace.screensDidWakeNotification
+        {
+            wakePending = model.enabled && display.issue.isEmpty
+        }
         if notification.name == NSWorkspace.sessionDidBecomeActiveNotification { sessionInactive = false }
         guard !suspended else { return }
         revalidateDisplay = true
@@ -192,9 +206,14 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         if !usable || suspended { label = "Waiting for built-in display" }
         publish(\.place, place)
         publish(\.next, label)
-        let canDrive = usable && !suspended && model.enabled && display.issue.isEmpty
-        display.send(canDrive ? state?.kelvin : nil, revalidate: revalidateDisplay)
-        if display.restoration != .restoring { revalidateDisplay = false }
+        let enabled = model.enabled && display.issue.isEmpty
+        if !enabled || (!suspended && state != nil && state?.kelvin == nil) { wakePending = false }
+        let target = usable && !suspended && enabled ? state?.kelvin : nil
+        display.send(target, revalidate: revalidateDisplay, wake: wakePending)
+        if !enabled || display.restoration != .restoring {
+            revalidateDisplay = false
+            if target != nil { wakePending = false }
+        }
         feedback()
         if !suspended && model.enabled {
             schedule.schedule(state, fading: usable && display.issue.isEmpty)

@@ -20,7 +20,7 @@ final class DisplayEngineClient {
     private enum Request { case startup, restore, target(Double) }
     private var pending: Request?
     private var sequence: UInt64 = 0
-    private var queued: (value: Double, revalidate: Bool)?
+    private var queued: (value: Double, revalidate: Bool, wake: Bool)?
     private let deadline = DispatchSource.makeTimerSource(queue: .main)
     private var expires = DispatchTime.distantFuture
     private let timeout: TimeInterval
@@ -126,12 +126,13 @@ final class DisplayEngineClient {
     /// Keep one target in the pipe and only the latest replacement in memory.
     /// Off takes priority and invalidates both. After restoration the caller
     /// recomputes the current schedule instead of replaying an old request.
-    func send(_ value: Double?, revalidate: Bool = false) {
+    func send(_ value: Double?, revalidate: Bool = false, wake: Bool = false) {
         guard ready, issue.isEmpty, !stopped else { return }
         if case .target(let current) = pending {
             guard let value else { requestRestore(); return }
+            let immediate = wake || queued?.wake == true
             let sync = revalidate || queued?.revalidate == true
-            queued = sync || current != value ? (value, sync) : nil
+            queued = immediate || sync || current != value ? (value, sync, immediate) : nil
             return
         }
         guard pending == nil else { return }
@@ -139,10 +140,11 @@ final class DisplayEngineClient {
             if confirmedTarget != nil { requestRestore() }
             return
         }
-        guard revalidate || value != confirmedTarget else { return }
+        guard wake || revalidate || value != confirmedTarget else { return }
         let target = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
         awaitConfirmation(.target(value))
-        _ = write("set \(sequence) " + (revalidate ? "sync " : "") + target)
+        let prefix = wake ? "wake " : (revalidate ? "sync " : "")
+        _ = write("set \(sequence) " + prefix + target)
     }
 
     /// Only a user action can release an error latch. A timed-out helper
@@ -253,7 +255,7 @@ final class DisplayEngineClient {
             confirmedTarget = value
             restoration = .active
             warning = parts.count == 3 ? String(parts[2]) : ""
-            if let next { send(next.value, revalidate: next.revalidate) }
+            if let next { send(next.value, revalidate: next.revalidate, wake: next.wake) }
             // Recomputing a moving solar target for every reply would
             // generate another command immediately. Only refresh the reading.
             if issue.isEmpty { onFeedback() } else { onChange() }
