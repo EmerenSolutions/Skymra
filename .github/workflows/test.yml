@@ -23,6 +23,8 @@ jobs:
         run: |
           ./Tools/quality.sh setup
           ./Tools/quality.sh
+      - name: Test release packaging without credentials
+        run: python3 Tests/ReleaseTests.py
       - name: Run offline tests
         run: ./test.sh
       - name: Verify the local app bundle
