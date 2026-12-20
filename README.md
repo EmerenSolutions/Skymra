@@ -1,6 +1,10 @@
 # Skymra
 
-Skymra is a macOS menu bar app that warms your display at sunset, deepens the amber through the evening and restores your original colors after sunrise. The schedule follows your location as you travel.
+Skymra warms your Mac’s display at sunset, deepens the amber through the evening and restores your original colors after sunrise. The schedule follows your location as you travel.
+
+**Free forever** · [Open source (MIT)](LICENSE) · 4.4 MB download · Under 5 MB installed
+
+**Light on CPU.** Skymra calculates sunrise and sunset on your Mac and schedules its next display update with a one-time timer. It pauses those updates when you switch it off.
 
 **[Download Skymra 0.4.0 beta (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.0/Skymra-0.4.0-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.0)
 
