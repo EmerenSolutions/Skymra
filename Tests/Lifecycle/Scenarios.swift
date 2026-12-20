@@ -221,6 +221,17 @@ struct Scenarios {
         client.send(2300)
         until { client.confirmedTarget == 2300 }
         expect(client.issue.isEmpty && client.restoration == .active, "a fresh helper can confirm a new request")
+        Fixture.reply("HOLD_TARGET")
+        client.send(3000)
+        until { Fixture.commands.last == "3000.000" }
+        client.send(3400, wake: true)
+        client.send(3500, revalidate: true)
+        client.send(3600)
+        try! Data().write(to: Fixture.release)
+        until { client.confirmedTarget == 3600 }
+        expect(
+            Fixture.commands.suffix(2) == ["3000.000", "wake 3600.000"],
+            "a queued wake uses the latest target and takes precedence over revalidation")
         client.stop()
         until { Fixture.commands.last == "EOF" }
     }

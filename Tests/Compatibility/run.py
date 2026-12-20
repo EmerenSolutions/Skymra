@@ -175,6 +175,7 @@ def identified_commands(exe):
     env = {"HOME": str(root), "CFFIXED_USER_HOME": str(root), "TEST_OS_BUILD": OS_BUILD}
     for fault, commands, replies in [
         ("control", "set 41 3400\nset 42 sync 2100\noff 43", ["APPLIED 41", "APPLIED 42", "RESTORED 43"]),
+        ("control", "set 51 wake 3400\nset 52 2100\noff 53", ["APPLIED 51", "APPLIED 52", "RESTORED 53"]),
         ("ignore-evening", "set 7 3400\nset 8 3000\noff 9", ["ERROR", "RESTORED 9"]),
         ("control", "set 10 off", ["ERROR"]),
         ("control", "set bad 3000", ["ERROR"]),

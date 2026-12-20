@@ -464,7 +464,7 @@ final class Engine {
 
     private static let limitWarning = "Limited to 2700 K to protect the warmth limit."
 
-    /// The menu sends "set <id> <target>" or "set <id> sync <target>".
+    /// The menu sends "set <id> [sync|wake] <target>".
     /// Echo the ID only after verification, including any protective limit.
     /// Plain temperatures and sync remain available to command-line clients.
     private func applyCommand(_ line: String) throws {
