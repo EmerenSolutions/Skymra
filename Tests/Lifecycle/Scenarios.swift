@@ -380,11 +380,18 @@ struct Scenarios {
             model.kelvin == nil && model.phase == .daylight && Fixture.commands.last == "off",
             "wake after sunrise stays neutral")
 
+        // The helper logs the request before acknowledging it. Force the
+        // two events apart so a fast local reply cannot hide a UI race.
+        Fixture.reply("HOLD_TARGET")
         travel.fix(180)
         until { Fixture.commands.last == "1900.000" }
+        expect(model.kelvin == nil, "travel waits for a verified adjustment after daylight")
+        try! Data().write(to: Fixture.release)
+        until { model.kelvin == 1900 }
         expect(model.kelvin == 1900 && Fixture.commands.last == "1900.000", "daylight wake clears before travel")
         NSScreen.mirrored = true
         system(NSApplication.didChangeScreenParametersNotification)
+        until { model.restoration == .confirmed }
         expect(model.kelvin == nil && Fixture.commands.last == "off", "mirroring stops adjustments")
         NSScreen.mirrored = false
         NSScreen.builtIn = false
@@ -392,6 +399,7 @@ struct Scenarios {
         expect(model.kelvin == nil && Fixture.commands.last == "off", "external-only display stays neutral")
         NSScreen.builtIn = true
         system(NSApplication.didChangeScreenParametersNotification)
+        until { model.restoration == .active }
         expect(Fixture.commands.last == "sync 1900.000", "built-in display returns")
         workspace(NSWorkspace.sessionDidResignActiveNotification)
         expect(Fixture.commands.last == "off", "inactive session restores")
@@ -425,7 +433,7 @@ struct Scenarios {
         TestClock.now.addTimeInterval(5)
         NSScreen.builtIn = true
         system(NSApplication.didChangeScreenParametersNotification)
-        until { Fixture.commands.last == "wake 5317.724" }
+        until { Fixture.commands.last == "wake 5317.724" && model.kelvin != nil }
         expect(
             Fixture.commands.suffix(2) == ["off", "wake 5317.724"],
             "late display recomputes the moving target when it becomes available")
@@ -515,7 +523,7 @@ struct Scenarios {
             slowTimer() && model.kelvin == nil && model.actionTitle == "Retry",
             "controller error cancels the outstanding ramp timer")
         model.action()
-        until { Fixture.commands.last == "5317.724" }
+        until { Fixture.commands.last == "5317.724" && model.kelvin == warm }
         expect(
             Fixture.commands.suffix(2) == ["retry", "5317.724"] && app.pendingTimer?.tolerance == 0,
             "Retry resumes the current ramp immediately")
