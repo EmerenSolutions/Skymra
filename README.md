@@ -1,12 +1,14 @@
 # Skymra
 
+[![Offline checks](https://github.com/EmerenSolutions/Skymra/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/EmerenSolutions/Skymra/actions/workflows/test.yml) [![Latest beta](https://img.shields.io/github/v/release/EmerenSolutions/Skymra?include_prereleases&label=beta)](https://github.com/EmerenSolutions/Skymra/releases)
+
 Skymra warms your Mac’s display at sunset, deepens the amber through the evening and restores your original colors after sunrise. The schedule follows your location as you travel.
 
 **Free forever** · [Open source (MIT)](LICENSE) · About 1.1 MB installed
 
 **Light on CPU.** Skymra calculates sunrise and sunset on your Mac and schedules its next display update with a one-time timer. It pauses those updates when you switch it off.
 
-**[Download Skymra 0.4.1 beta (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.1/Skymra-0.4.1-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.1)
+**Known issue in [0.4.1](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.1)** - The signed download can fail to request location on a fresh install. Without a location the schedule cannot start. Existing users should keep their working copy until a corrected beta is available.
 
 For Apple silicon Macs with macOS 27.x. Signed with Developer ID and notarized by Apple.
 
@@ -16,14 +18,19 @@ For Apple silicon Macs with macOS 27.x. Signed with Developer ID and notarized b
 
 ## Before you install
 
-Skymra has been tested on an M5 Pro MacBook Pro with a built-in Liquid Retina XDR display and macOS 27.3. Other models and external displays are unverified.
+| Environment | Coverage |
+| --- | --- |
+| M5 Pro MacBook Pro, built-in Liquid Retina XDR, macOS 27.3 | Local display control and restoration tested on development builds |
+| Other Apple silicon Macs running macOS 27.x | Unverified. Requires an active, unmirrored built-in screen |
+| External displays | Unverified. System-wide changes can affect other screens |
+| Intel Macs and other macOS major versions | Unsupported |
 
 Skymra uses Apple's private CoreBrightness framework to control Night Shift and temporarily adjust True Tone. An OS update can change that behavior. Skymra waits for an active, unmirrored built-in screen. Its changes are system-wide and may affect connected displays. For color-critical work, switch Skymra off.
 
 ## Install the beta
 
 1. Quit other display color apps. In **System Settings > Displays > Night Shift**, set the schedule to **Off** and disable any manual override.
-2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.1/Skymra-0.4.1-arm64.zip), double-click it and drag **Skymra** into **Applications**.
+2. Once a corrected beta is available, download its ZIP from [Releases](https://github.com/EmerenSolutions/Skymra/releases), double-click it and drag **Skymra** into **Applications**.
 3. Open **Skymra** and allow approximate location so it can calculate sunrise and sunset. Look for the sun over water in the menu bar.
 
 Skymra opens at login by default. The first cycle stays pending until Skymra has warmed the display and restored its original settings.
@@ -86,7 +93,7 @@ SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" ./install.sh
 
 ## Development
 
-Run `./Tools/quality.sh setup` once to download and verify SwiftLint. Use `./Tools/quality.sh` to check style and `./Tools/quality.sh format` to apply the Swift formatter. Run `./test.sh` for offline tests. See [AGENTS.md](AGENTS.md) for engineering and release guidance.
+See [Contributing](CONTRIBUTING.md) for setup and pull requests, [Performance](Docs/Performance.md) for measurements and [AGENTS.md](AGENTS.md) for engineering guidance.
 
 Run `./build.sh` to build without installing. It prints the app path under your local cache. The release version is in `Info.plist`. Build numbers are local and increment on every successful build.
 
