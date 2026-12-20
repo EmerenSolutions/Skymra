@@ -4,6 +4,8 @@ cd "$(dirname "$0")"
 work=$(mktemp -d "${TMPDIR:-/tmp}/skymra-tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 xcrun swiftc -swift-version 5 -typecheck Sources/*.swift
+xcrun clang -O2 -Wall -Wextra -Werror Tests/PerformanceTests.c -o "$work/performance-tests"
+"$work/performance-tests"
 xcrun swiftc -swift-version 5 -O Sources/Solar.swift Tests/SolarTests.swift -o "$work/solar"
 for zone in Europe/Stockholm America/New_York Asia/Ho_Chi_Minh Pacific/Auckland; do
     echo "$zone"

@@ -27,6 +27,6 @@ for trial in 1 2 3; do
 done
 ```
 
-For a source install use `app="$HOME/Applications/Skymra.app"`. The [sampler](../Tests/performance.c) reads process counters every five seconds. It never launches Skymra or accesses the location, display settings or journal. It rejects missing, additional or restarted processes. Discard interrupted runs or ones that cross a phase boundary. Repeat separately for a steady phase and a fade.
+For a source install use `app="$HOME/Applications/Skymra.app"`. The [sampler](../Tests/performance.c) reads process counters every five seconds. It never launches Skymra or accesses the location, display settings or journal. It rejects missing, additional or restarted processes, decreasing counters, sleep and sampling delays of one second or more. Discard runs that change power source or cross a phase boundary. Repeat separately for a steady phase and a fade.
 
-Compare the medians of the three runs for each workload. CPU includes user and kernel time. Footprint is the largest sampled sum of both processes. Write and wakeup counts are totals for each interval. Shared macOS services and the display's power use are outside these counters.
+Compare the medians of the three runs for each workload. CPU includes user and kernel time. `cpu_pct_one_core` combines both processes. The `menu_` and `engine_` fields show how they split that total. Footprint is the largest sampled sum of both processes. Write and wakeup counts are totals for each interval. Shared macOS services and the display's power use are outside these counters.
