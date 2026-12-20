@@ -14,6 +14,7 @@ final class DisplayEngineClient {
     private var recovery: Process?
     private var input: FileHandle?
     private var ready = false
+    private var startupFailed = false
     private var stopped = false
     private var cleanupRequested = false
     private var sequence: UInt64 = 0
@@ -36,6 +37,7 @@ final class DisplayEngineClient {
             fail("Unable to start the display controller.")
             return
         }
+        startupFailed = false
         child = worker
         input = commands.fileHandleForWriting
         ready = false
@@ -64,8 +66,18 @@ final class DisplayEngineClient {
                 self.child = nil
                 self.input = nil
                 self.ready = false
-                self.fail(self.issue.isEmpty ? "Display controller stopped. Check your settings." : self.issue)
-                if wasReady { self.recoverAfterExit() }
+                // Retry can arrive after a startup ERROR but before the
+                // process has released Control.lock. Honor it once on exit.
+                if self.startupFailed && self.pending != nil {
+                    self.start()
+                } else {
+                    self.fail(self.issue.isEmpty ? "Display controller stopped. Check your settings." : self.issue)
+                    // Exit 1 is the engine's deliberate refusal after checking
+                    // recovery. A weaker crash classifier must not override it.
+                    if wasReady && (worker.terminationReason == .uncaughtSignal || worker.terminationStatus != 1) {
+                        self.recoverAfterExit()
+                    }
+                }
                 self.onChange()
             }
         }
@@ -77,6 +89,7 @@ final class DisplayEngineClient {
         let process = Process()
         process.executableURL = Bundle.main.executableURL
         process.arguments = ["--recover-if-owned"]
+        process.standardOutput = FileHandle.nullDevice
         process.terminationHandler = { [weak self] finished in
             DispatchQueue.main.async {
                 guard let self, self.recovery === finished, !self.stopped else { return }
@@ -84,8 +97,10 @@ final class DisplayEngineClient {
                 // A manual retry queued during recovery has its own deadline.
                 if self.pending != nil {
                     self.start()
-                    self.onChange()
+                } else if finished.terminationReason != .exit || finished.terminationStatus != 0 {
+                    self.fail("Automatic display recovery failed. Check Displays and retry.")
                 }
+                self.onChange()
             }
         }
         recovery = process
@@ -133,7 +148,7 @@ final class DisplayEngineClient {
             try input.write(contentsOf: Data((command + "\n").utf8))
             return true
         } catch {
-            fail("The display controller is unavailable. Check Displays and retry.")
+            fail(issue.isEmpty ? "The display controller is unavailable. Check Displays and retry." : issue)
             return false
         }
     }
@@ -187,6 +202,7 @@ final class DisplayEngineClient {
             cancelDeadline()
             restoration = .confirmed
         } else if line.hasPrefix("ERROR ") {
+            startupFailed = !ready
             fail(String(line.dropFirst(6)))
             // Restore once after a failed command. Never loop on a failed cleanup.
             if ready && !cleanupRequested {

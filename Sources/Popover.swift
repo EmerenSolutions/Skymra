@@ -73,6 +73,7 @@ final class PanelModel: ObservableObject {
                     .accessibilityLabel("Target \(digits) kelvin")
                 } else {
                     Text(model.displayLabel).lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: 182, alignment: .leading)
                 }
             }
             .font(.system(size: 37, weight: .regular))
