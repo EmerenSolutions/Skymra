@@ -16,6 +16,6 @@
 
 ## Releases
 
-- Use semantic versions, 0.x for betas and a separate increasing build number for each installable build. Never publish from a test workflow.
+- Follow [RELEASING.md](RELEASING.md) to prepare and verify an archive. Use semantic versions, 0.x for betas and a separate increasing build number for each installable build. Never publish from a test workflow.
 - Before feature and major releases, require a separate AI reviewer to examine the diff, test evidence, performance, privacy and maintainability. Record the reviewed commit, findings and resolution in the PR or release checklist. Scale patch review to risk.
 - Verify the signed, notarized app from the extracted release ZIP, its license, stapled ticket, Gatekeeper acceptance and SHA-256. Keep signing material and local logs out of Git.
