@@ -27,13 +27,7 @@ jobs:
         run: python3 Tests/ReleaseTests.py
       - name: Run offline tests
         run: ./test.sh
-      - name: Verify the local app bundle
-        shell: bash
+      - name: Check parallel builds, location permission and ZIP round trip
         run: |
-          set -euo pipefail
-          app=$(./build.sh)
-          codesign --verify --strict "$app"
-          cmp LICENSE "$app/Contents/Resources/LICENSE"
-          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = io.emeren.skymra
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "$(cat build-number.txt)"
+          ./Tools/test-packaging.sh
           test -z "$(git status --porcelain)"
