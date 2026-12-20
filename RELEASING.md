@@ -11,9 +11,10 @@ Use a clean checkout of the reviewed commit on an Apple silicon Mac with full Xc
 
 ## 2. Prepare locally
 
-Run from the repository root. Replace the three placeholders with local values.
+Run from the repository root. Replace the three placeholders with local values. In this release shell, keep the workspace private (0700) and use the standard file mask for the app so other accounts can run it from Applications.
 
 ```sh
+umask 022
 team="TEAM_ID"
 last_build="PREVIOUS_BUILD_NUMBER"
 SIGN_IDENTITY="APPLE_DEVELOPMENT_IDENTITY" python3 Tools/release.py prepare "$team" --last-build "$last_build"
@@ -37,7 +38,11 @@ python3 Tools/release.py finish "$work"
 
 If Apple is processing the submission, `finish` exits with code 75. Retry **only finish** later from the same commit. A submission marker blocks duplicate uploads even after a connection error. Check the archive in Xcode and confirm the submission state with Apple before any recovery. Investigate rejections before preparing a corrected build.
 
-The tool verifies the accepted app and the copy extracted from its ZIP. Checks cover the identifier, version, build, arm64 executable, license, team, hardened runtime, signed location entitlement, usage descriptions and reduced location accuracy. The final app must have a timestamped Developer ID signature, a valid stapled ticket, passing Gatekeeper and distribution assessments, and the same code directory hash after extraction. The script creates no GitHub release.
+The tool verifies the accepted app and the copy extracted from its ZIP. Checks cover the identifier, version, build, arm64 executable, license, team, hardened runtime, signed location entitlement, usage descriptions and reduced location accuracy. The final app must have a timestamped Developer ID signature, a valid stapled ticket, passing Gatekeeper and distribution assessments, and the same code directory hash after extraction. The script creates no GitHub release. Check the ZIP permissions before publishing. The app directories and executable should be 0755 and data files 0644.
+
+```sh
+zipinfo -l "$work/assets/Skymra-$version-arm64.zip"
+```
 
 ## 4. Check the approved app on a test Mac
 
