@@ -18,9 +18,9 @@ While active it controls Night Shift and temporarily overrides True Tone. Below 
 
 A separate process saves the original settings in `~/Library/Application Support/Skymra/Display.json` before making changes. It restores them when switched off, during daylight, on sleep notification, on quit or when the main process exits unexpectedly. After an interrupted restore, the next launch retries. Leave the file in place while recovery is pending.
 
-### Recovery in source builds
+### Recovery in Skymra 1.0.0
 
-These safeguards apply to builds from `main` after this change. The [0.4.2 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) uses the earlier recovery behavior.
+The [0.4.2 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) uses the earlier recovery behavior.
 
 The menu shows **Restoring…** until the helper confirms the current request. Skymra updates its reading only after the helper checks the requested settings. During a fade, it keeps only the newest waiting target. Off cancels that target and takes priority over late replies.
 

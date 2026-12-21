@@ -33,6 +33,12 @@ An independent readback compared Night Shift, the target and range, transition s
 
 The wake command exercised the helper directly. Physical sleep and wake, the 07:00 system cutoff and the location prompt on a fresh account remain unverified for this build. No physical color measurements were taken.
 
+## Overnight observation
+
+Local build 26 used the [app source for 1.0.0](https://github.com/EmerenSolutions/Skymra/commit/9fdc26381dff414fc452845c471a88e2a4facc87) on the same Mac. On 2026-12-21, macOS reported Night Shift enabled 0.543 seconds after a logged wake from hibernation. The first awake sample requested 2021.28 K against a 2021.31 K solar target. These software events cannot establish when the lid opened or when the first warm frame appeared.
+
+Later that morning all 108 readings from 06:55:05 through 07:04:00 showed one active session on the awake screen. Each request advanced toward daylight and stayed within 0.5 K of the plan through 07:00. This observation used a development signature and existing location permission.
+
 ## Earlier observations
 
 The verified [0.4.2 (22) download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) contains 1,085,479 bytes of regular files after extraction.

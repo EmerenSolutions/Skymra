@@ -43,13 +43,13 @@ The tool verifies the accepted app and the copy extracted from its ZIP. Checks c
 
 ## 4. Check the approved app on a test Mac
 
-Use a clean macOS 27.x test account and the ZIP from `$work/assets`. Quit conflicting display tools and follow the [installation instructions](README.md#install-the-beta). Verify first launch, the location prompt, denied and granted access, sunrise and sunset, and login registration. A signed entitlement alone cannot demonstrate that the system prompt appears.
+Use a clean macOS 27.x test account and the ZIP from `$work/assets`. Quit conflicting display tools and follow the [installation instructions](README.md#install-skymra). Verify first launch, the location prompt, denied and granted access, sunrise and sunset, and login registration. A signed entitlement alone cannot demonstrate that the system prompt appears.
 
 Check a complete warmth and restore cycle, disable, sleep, wake and quit. Confirm that display settings return to their baseline and that no recovery journal remains after successful restoration. If recovery is pending, preserve the journal and follow [Display and recovery](Docs/Display.md#display-and-recovery). Record the macOS and hardware versions, performance comparison and any unverified behavior.
 
 ## 5. Publish and verify the download
 
-1. Recheck that the tag and release are unused. Tag the exact recorded commit as `vMAJOR.MINOR.PATCH`. Publish 0.x releases as prereleases. Attach only the ZIP and its matching `.zip.sha256` file from `assets`. Keep archives, manifests, credentials and logs private.
+1. Recheck that the tag and release are unused. Tag the exact recorded commit as `vMAJOR.MINOR.PATCH`. Publish 0.x releases as prereleases. Mark stable releases as Latest. Keep the prior download linked until both new assets are publicly verified. Attach only the ZIP and its matching `.zip.sha256` file from `assets`. Keep archives, manifests, credentials and logs private.
 2. Download both files into a fresh directory. Compare each byte for byte with the original asset. Set `download` to that directory, then run the checks below from the tagged source.
 3. Confirm the public README links, supported systems and installation instructions match the release.
 
