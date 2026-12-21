@@ -2,6 +2,10 @@
 
 Skymra runs two processes. The menu app calculates the schedule and the engine controls the display. Compare their combined cost during the same phase, with the same power source and display configuration. A steady daytime interval and a changing nighttime target have different workloads.
 
+## Skymra 1.0.0
+
+The verified [1.0.0 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.0.0) is 906,976 bytes compressed. The extracted app contains 1,159,959 bytes of regular files, about 1.2 MB. The measurements below used development builds with the same app source as 1.0.0. The comparison with 0.4.2 uses the earlier app source.
+
 ## Morning fade and daylight
 
 On 2026-12-20 an M5 Pro MacBook Pro running macOS 27.3 (26C62) used its built-in display on external power. The menu was closed and location was already available. Each row gives the median of three 90-second runs with the menu app and engine continuously present. CPU is a percentage of one core. Wakeups and writes are totals per run.

@@ -2,6 +2,7 @@
 
 ## App boundaries
 
+- In short descriptions, convey that warmth changes over time. Mention the deepening evening amber and morning fade where space permits.
 - Apple silicon, macOS 27.x. Swift 5 language mode. ScheduleCoordinator.swift owns the solar timer. Controller.swift coordinates the menu and DisplayEngineClient.swift supervises the engine. Keep all private framework loading in DisplayPlatform.swift. Refuse unknown signatures or unsupported systems.
 - `./build.sh` creates a local app with ad hoc signing by default. `./install.sh` installs into the home Applications directory. Run only offline tests in CI. Never launch the installed app, access live location or change display settings during a test.
 - Preserve the exclusive lock, capture the baseline before writes and retain the recovery journal until restoration is confirmed. Never delete user recovery state to fix a test.
