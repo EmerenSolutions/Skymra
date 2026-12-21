@@ -1,14 +1,14 @@
 # Skymra
 
-[![Offline checks](https://github.com/EmerenSolutions/Skymra/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/EmerenSolutions/Skymra/actions/workflows/test.yml) [![Latest beta](https://img.shields.io/github/v/release/EmerenSolutions/Skymra?include_prereleases&label=beta)](https://github.com/EmerenSolutions/Skymra/releases)
+[![Offline checks](https://github.com/EmerenSolutions/Skymra/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/EmerenSolutions/Skymra/actions/workflows/test.yml) [![Latest stable release](https://img.shields.io/github/v/release/EmerenSolutions/Skymra?label=stable)](https://github.com/EmerenSolutions/Skymra/releases/latest)
 
 Skymra gradually warms your Mac’s display around sunset and gently fades back to your original colors around sunrise. The amber deepens through the evening, and the schedule follows you as you travel.
 
-**Free forever** · [Open source (MIT)](LICENSE) · [Performance measurements](Docs/Performance.md)
+**Free forever** · [Open source (MIT)](LICENSE) · [About 1.2 MB installed](Docs/Performance.md)
 
 **Light on CPU.** Skymra calculates sunrise and sunset on your Mac and schedules its next display update with a one-time timer. It pauses those updates when you switch it off.
 
-**[Download Skymra 0.4.2 beta (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.2/Skymra-0.4.2-arm64.zip)** · [Release notes and SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2)
+**[Download Skymra 1.0.0 (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v1.0.0/Skymra-1.0.0-arm64.zip)** · [SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/download/v1.0.0/Skymra-1.0.0-arm64.zip.sha256) · [Release notes](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.0.0)
 
 For Apple silicon Macs with macOS 27.x. Signed with Developer ID and notarized by Apple.
 
@@ -30,7 +30,7 @@ Skymra uses Apple's private CoreBrightness framework to control Night Shift and 
 ## Install Skymra
 
 1. Quit other display color apps. In **System Settings > Displays > Night Shift**, set the schedule to **Off** and disable any manual override.
-2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v0.4.2/Skymra-0.4.2-arm64.zip), double-click it and drag **Skymra** into **Applications**.
+2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v1.0.0/Skymra-1.0.0-arm64.zip), double-click it and drag **Skymra** into **Applications**.
 3. Open **Skymra** and allow approximate location so it can calculate sunrise and sunset. Look for the sun over water in the menu bar.
 
 If the location prompt does not appear, check **System Settings > Privacy & Security > Location Services**.
@@ -39,7 +39,7 @@ The location prompt on a fresh macOS account is unverified. Skymra opens at logi
 
 ## Daily use
 
-Click the sun over water in the menu bar to see the current target and next change. The switch restores your original display settings and stays off across launches. The gear opens evening and night temperature controls, **Open at login** and **Quit Skymra**.
+Click the sun over water in the menu bar to see the current target and next change. Switch Skymra off to restore your original settings. Wait for **Restoring…** to clear. Skymra stays off across launches. The gear opens evening and night temperature controls, **Open at login** and **Quit Skymra**.
 
 | Local time | Default behavior |
 | --- | --- |
@@ -97,7 +97,7 @@ SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" ./install.sh
 
 ## Development
 
-For the exact source of the download, use [v0.4.2](https://github.com/EmerenSolutions/Skymra/tree/v0.4.2). The main branch may include changes for upcoming releases.
+For the exact source of the download, use [v1.0.0](https://github.com/EmerenSolutions/Skymra/tree/v1.0.0). The main branch may include changes for upcoming releases.
 
 See [Contributing](CONTRIBUTING.md) for setup and pull requests, [Performance](Docs/Performance.md) for measurements and [AGENTS.md](AGENTS.md) for engineering guidance.
 
