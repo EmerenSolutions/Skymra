@@ -2,7 +2,7 @@
 
 [![Offline checks](https://github.com/EmerenSolutions/Skymra/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/EmerenSolutions/Skymra/actions/workflows/test.yml) [![Latest beta](https://img.shields.io/github/v/release/EmerenSolutions/Skymra?include_prereleases&label=beta)](https://github.com/EmerenSolutions/Skymra/releases)
 
-Skymra warms your Mac’s display at sunset, deepens the amber through the evening and restores your original colors after sunrise. The schedule follows your location as you travel.
+Skymra gradually warms your Mac’s display around sunset and gently fades back to your original colors around sunrise. The amber deepens through the evening, and the schedule follows you as you travel.
 
 **Free forever** · [Open source (MIT)](LICENSE) · [Performance measurements](Docs/Performance.md)
 
