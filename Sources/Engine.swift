@@ -233,9 +233,7 @@ final class Engine {
         }
         let initial = wakeTarget ?? 6500
         let duration = immediate ? DisplayTransition.wake : DisplayTransition.prepare
-        claim.record {
-            $0.temperature = initial; $0.period = duration; $0.commit = false
-        }
+        claim.record { $0.requestTarget(initial, over: duration) }
         try cb.setCCT(initial, over: duration)
         guard
             try prepared(
@@ -393,9 +391,7 @@ final class Engine {
                         saved, wakeTarget: request, previous: record?.session?.wakeTarget,
                         adaptation: claim.adaptation))
             }
-            claim.record {
-                $0.temperature = request; $0.period = seconds; $0.commit = false
-            }
+            claim.record { $0.requestTarget(request, over: seconds) }
             try cb.setCCT(request, over: seconds)
         }
         last = target; settledAt = uptime + (waking ? 0.25 : Double(seconds))

@@ -29,7 +29,7 @@ struct UpdateHealth {
         // Read the complete live configuration, including fields that the
         // fast per-step checks don't use. The white point may still be fading.
         guard let state = try? Baseline.read(cb),
-            state.night.controlled, state.factor == 1,
+            state.night.controlled, state.factor == 1, state.settings.targetForm == nil,
             state.settings.range == Engine.span, state.settings.toneEnabled == deep,
             abs(state.settings.temperature - target) < 0.02
         else {

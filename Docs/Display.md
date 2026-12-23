@@ -18,7 +18,11 @@ While active it controls Night Shift and temporarily overrides True Tone. Below 
 
 A separate process saves the original settings in `~/Library/Application Support/Skymra/Display.json` before making changes. It restores them when switched off, during daylight, on sleep notification, on quit or when the main process exits unexpectedly. After an interrupted restore, the next launch retries. Leave the file in place while recovery is pending.
 
-### Recovery in Skymra 1.0.0
+### Night Shift after a restart
+
+Starting in 1.0.1, Skymra can start when macOS reports just the Night Shift temperature after a restart. It saves and restores that exact format. Skymra still requires the complete transition details to confirm its own adjustments. If you turned on Night Shift manually, turn it off in Displays and choose **Retry** when you want Skymra to resume.
+
+### Recovery in Skymra 1.0.0 and later
 
 The [0.4.2 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) uses the earlier recovery behavior.
 

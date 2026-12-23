@@ -35,6 +35,11 @@ def build(root):
 
 def cases():
     yield "control", "2100", "success", ""
+    yield "control-value-only", "1900", "success", ""
+    yield "control-value-only", "wake 2700", "success", ""
+    yield "manual-value-only", "2100", "baseline", "Turn off"
+    for fault in ("missing-period", "missing-commit", "invalid-period", "invalid-commit", "unknown-value-only"):
+        yield fault, "2100", "startup", "Cannot read Night Shift"
     yield "control-evening", "3400", "success", ""
     yield "wake-command", "wake 3075", "success", ""
     yield "stuck-factor", "3400", "ignored", "did not confirm"
@@ -201,6 +206,8 @@ def diagnostics(exe):
     env = {"HOME": str(root), "CFFIXED_USER_HOME": str(root), "TEST_OS_BUILD": OS_BUILD}
     for fault, saved, code, word in [
         ("control", None, 0, "ready"), ("active", snapshot, 0, "override"),
+        ("control-value-only", None, 0, "ready"),
+        ("manual-value-only", None, 2, "already active"),
         ("timed-active", dict(snapshot, skymraSession={}), 2, "conflict"),
         ("missing-CBBlueLightClient.setEnabled:withOption:", None, 1, "Unsupported"),
         ("foreign", None, 2, "already active"), ("mirrored", None, 2, "built-in"),
@@ -227,6 +234,9 @@ def diagnostics(exe):
         ("control", "{"), ("control", json.dumps(dict(snapshot, range=[6500,4100,2700]))),
         ("control", json.dumps(dict(snapshot, mapping={"1": 0}))),
         ("control", json.dumps(dict(snapshot, temperature=-100))),
+        ("control", json.dumps(dict(snapshot, targetForm="valueOnly", period=0))),
+        ("control", json.dumps(dict(snapshot, targetForm="valueOnly", commit=True))),
+        ("control", json.dumps(dict(snapshot, targetForm="unknown"))),
         ("absent-LabShift", json.dumps(snapshot))]:
         journal.write_text(data)
         child = subprocess.run([exe, fault], cwd=root, env=env, text=True, capture_output=True,

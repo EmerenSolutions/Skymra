@@ -155,6 +155,30 @@ struct Baseline: Codable, Equatable {
     var commit: Bool
     var fade: Float
 
+    /// macOS can return only the temperature after a restart. Missing
+    /// targetForm means a complete target, including in older journals.
+    enum TargetForm: String, Codable { case valueOnly }
+    var targetForm: TargetForm?
+
+    /// Skymra always specifies a transition, even for an instant wake.
+    mutating func requestTarget(_ value: Float, over duration: Float) {
+        temperature = value
+        period = duration
+        commit = false
+        targetForm = nil
+    }
+
+    /// Keep the flat journal fields for compatibility. The placeholders
+    /// for an absent transition must never be written to CoreBrightness.
+    private var originalTarget: NSDictionary {
+        var target: [String: Any] = ["BlueLightReductionCCTTargetValue": temperature]
+        if targetForm == nil {
+            target["BlueLightReductionCCTTargetPeriod"] = period
+            target["BlueLightReductionCCTTargetCommit"] = commit
+        }
+        return target as NSDictionary
+    }
+
     /// Checks that settings are safe to write back, whether read from macOS
     /// or decoded from a recovery journal.
     func validate() throws {
@@ -170,6 +194,7 @@ struct Baseline: Codable, Equatable {
             throw DisplayIssue("Unexpected True Tone mapping or Lab shift.")
         }
         guard (1000...25000).contains(temperature), period.isFinite, period >= -1,
+            targetForm == nil || (period == -1 && !commit),
             fade.isFinite, fade >= -1
         else {
             throw DisplayIssue("Unexpected Night Shift target or fade duration.")
@@ -183,13 +208,26 @@ struct Baseline: Codable, Equatable {
         guard let range = cb.get(Brightness.range) as? [Float],
             let target = cb.get(Brightness.target) as? [String: Any],
             let temperature = target["BlueLightReductionCCTTargetValue"] as? Float,
-            let period = target["BlueLightReductionCCTTargetPeriod"] as? Float,
-            let commit = Brightness.flag(target["BlueLightReductionCCTTargetCommit"]),
             let factors = cb.get(Brightness.factor) as? [String: Float],
             let factor = factors["BlueLightReductionFactorValue"], (0...1).contains(factor),
             let fade = factors["BlueLightReductionFactorFadePeriod"]
         else {
             throw DisplayIssue("Cannot read Night Shift temperature and strength.")
+        }
+        let period: Float
+        let commit: Bool
+        let targetForm: TargetForm?
+        if target.count == 1 {
+            period = -1
+            commit = false
+            targetForm = .valueOnly
+        } else {
+            guard let duration = target["BlueLightReductionCCTTargetPeriod"] as? Float,
+                let shouldCommit = Brightness.flag(target["BlueLightReductionCCTTargetCommit"])
+            else { throw DisplayIssue("Cannot read Night Shift temperature and strength.") }
+            period = duration
+            commit = shouldCommit
+            targetForm = nil
         }
         guard let mapping = cb.get(Brightness.mapping) as? [Int: Float],
             let mode = cb.get("ColorAdaptationMode") as? Int,
@@ -206,7 +244,7 @@ struct Baseline: Codable, Equatable {
         let snapshot = Baseline(
             range: range, mode: mode, mapping: mapping, lab: lab,
             toneEnabled: toneEnabled, temperature: temperature,
-            period: period, commit: commit, fade: fade)
+            period: period, commit: commit, fade: fade, targetForm: targetForm)
         try snapshot.validate()
         return (snapshot, night, factor)
     }
@@ -277,14 +315,9 @@ struct Baseline: Codable, Equatable {
             if !pending.settings.matchesTarget(self) {
                 claim.record {
                     $0.temperature = temperature; $0.period = period; $0.commit = commit
+                    $0.targetForm = targetForm
                 }
-                try? cb.put(
-                    Brightness.target,
-                    [
-                        "BlueLightReductionCCTTargetValue": temperature,
-                        "BlueLightReductionCCTTargetPeriod": period,
-                        "BlueLightReductionCCTTargetCommit": commit,
-                    ] as NSDictionary)
+                try? cb.put(Brightness.target, originalTarget)
             }
             if pending.night.enabled || pending.factor != 0 || pending.settings.fade != fade {
                 try? cb.put(

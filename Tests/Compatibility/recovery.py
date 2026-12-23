@@ -10,7 +10,7 @@ import tempfile
 
 
 def recovery(exe):
-    for suffix in ("", "-zero"):
+    for suffix in ("", "-zero", "-value-only"):
         for name, okay, details in replay_session(exe, suffix):
             yield name + suffix, okay, details
     for target in (3375.25, 1900):
@@ -198,6 +198,19 @@ def replay_session(exe, suffix, wake=None):
 
     automatic = "--recover-if-owned"
     explicit = "--restore"
+    if suffix == "-value-only":
+        value = "BlueLightReductionCCTTargetValue"
+        yield "exact-target", baseline[target] == {value: 2700}, repr(baseline[target])
+        # A complete target with identical numeric fields is a different
+        # setting. Neither it nor a manual override can authorize recovery.
+        expanded = deepcopy(baseline)
+        expanded[target].update(BlueLightReductionCCTTargetPeriod=-1.0, BlueLightReductionCCTTargetCommit=False)
+        yield "expanded-target", *run(expanded, automatic, "reject", "archive")
+        manual = deepcopy(snapshots[0])
+        manual[night]["BlueReductionEnabled"] = True
+        manual["BlueLightReductionFactor"]["BlueLightReductionFactorValue"] = 1.0
+        for command in (automatic, explicit):
+            yield "manual-override" + command, *run(manual, command, "reject", "conflict")
     yield "nothing-pending", *run(dict(baseline, journal=b""), explicit, "idle", "No pending")
     yield "startup-already-restored", *run(baseline, None, "idle", "READY")
     yield "startup-interrupted", *run(snapshots[0], None, "range", "READY")

@@ -71,8 +71,29 @@ enum Fixture {
             values["ColorAdaptationEnabled"] = false
             values[Brightness.mapping] = [1: Float(0), 2: 0, 3: 0.8]
         }
+        // After reboot on macOS 27.3.1 the system can report only the
+        // temperature, even with a manual Night Shift override in effect.
+        if fault.hasSuffix("-value-only") {
+            values[Brightness.range] = [Float(2700), 4100, 6000]
+            values[Brightness.target] = ["BlueLightReductionCCTTargetValue": Float(2700)]
+            values[Brightness.factor] = factor(false)
+            values["ColorAdaptationEnabled"] = false
+        }
         if fault.hasPrefix("absent-") { values.removeValue(forKey: String(fault.dropFirst(7))) }
         switch fault {
+        case "manual-value-only":
+            values["CBBlueReductionStatus"] = night(true)
+            values[Brightness.factor] = factor(true)
+        case "missing-period", "missing-commit", "invalid-period", "invalid-commit", "unknown-value-only":
+            var target = values[Brightness.target] as! [String: Any]
+            switch fault {
+            case "missing-period": target.removeValue(forKey: "BlueLightReductionCCTTargetPeriod")
+            case "missing-commit": target.removeValue(forKey: "BlueLightReductionCCTTargetCommit")
+            case "invalid-period": target["BlueLightReductionCCTTargetPeriod"] = "invalid"
+            case "invalid-commit": target["BlueLightReductionCCTTargetCommit"] = 2
+            default: target["Unexpected"] = true
+            }
+            values[Brightness.target] = target
         case "race-mapping-before", "race-mapping-after":
             // A first deep step ends in mode 3. Restoring to that same mode
             // requires both a temporary switch to 2 and the switch back.
