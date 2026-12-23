@@ -123,7 +123,7 @@ enum RecoveryPlan {
         let saved = journal.saved
         let current = live.settings
         let idle = !live.night.enabled && live.factor == 0
-        if idle && current == saved { return .verified }
+        if idle && saved.matchesRestored(current) { return .verified }
         guard live.night.available, live.night.mode == 0 else { return .conflict }
 
         let hasRange = current.range == Engine.span && current.range != saved.range
@@ -191,7 +191,8 @@ extension Baseline {
     typealias Snapshot = (settings: Baseline, night: Brightness.NightStatus, factor: Float)
 
     func matchesTarget(_ other: Baseline) -> Bool {
-        temperature == other.temperature && period == other.period && commit == other.commit
+        targetForm == other.targetForm && temperature == other.temperature && period == other.period
+            && commit == other.commit
     }
 
     fileprivate func matchesTone(_ other: Baseline) -> Bool {
@@ -200,7 +201,7 @@ extension Baseline {
 
     /// Periods used by acquisition, the normal ramp and protective adjustments.
     fileprivate var skymraTarget: Bool {
-        guard !commit && (1900...6500).contains(temperature) else { return false }
+        guard targetForm == nil, !commit && (1900...6500).contains(temperature) else { return false }
         return (temperature == 6500 && period == DisplayTransition.prepare)
             || period == DisplayTransition.jump || period == DisplayTransition.step
             || period == DisplayTransition.correction
@@ -367,7 +368,7 @@ struct DisplayClaim {
     func matchesRequest(_ live: Baseline.Snapshot) -> Bool {
         guard let expected = stages.last else { return false }
         let current = live.settings
-        return live.night.controlled && live.factor == 1
+        return live.night.controlled && live.factor == 1 && current.targetForm == nil
             && current.range == expected.range && current.mode == expected.mode
             && current.toneEnabled == expected.toneEnabled && current.matchesRequestTarget(expected)
             && current.matchesRequestMapping(expected) && current.matchesRequestLab(expected)
@@ -414,8 +415,8 @@ struct DisplayClaim {
 /// Verification of the final saved baseline still requires exact equality.
 extension Baseline {
     func matchesRequestTarget(_ other: Baseline) -> Bool {
-        guard period == other.period && commit == other.commit else { return false }
-        if period == DisplayTransition.wake { return temperature == other.temperature }
+        guard targetForm == other.targetForm, period == other.period && commit == other.commit else { return false }
+        if targetForm != nil || period == DisplayTransition.wake { return temperature == other.temperature }
         return abs(temperature - other.temperature) < 0.02
     }
 

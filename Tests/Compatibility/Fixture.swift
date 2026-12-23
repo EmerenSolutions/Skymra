@@ -71,8 +71,29 @@ enum Fixture {
             values["ColorAdaptationEnabled"] = false
             values[Brightness.mapping] = [1: Float(0), 2: 0, 3: 0.8]
         }
+        // After reboot on macOS 27.3.1 the system can report only the
+        // temperature, even with a manual Night Shift override in effect.
+        if fault.hasSuffix("-value-only") {
+            values[Brightness.range] = [Float(2700), 4100, 6000]
+            values[Brightness.target] = ["BlueLightReductionCCTTargetValue": Float(2700)]
+            values[Brightness.factor] = factor(false)
+            values["ColorAdaptationEnabled"] = false
+        }
         if fault.hasPrefix("absent-") { values.removeValue(forKey: String(fault.dropFirst(7))) }
         switch fault {
+        case "manual-value-only":
+            values["CBBlueReductionStatus"] = night(true)
+            values[Brightness.factor] = factor(true)
+        case "missing-period", "missing-commit", "invalid-period", "invalid-commit", "unknown-value-only":
+            var target = values[Brightness.target] as! [String: Any]
+            switch fault {
+            case "missing-period": target.removeValue(forKey: "BlueLightReductionCCTTargetPeriod")
+            case "missing-commit": target.removeValue(forKey: "BlueLightReductionCCTTargetCommit")
+            case "invalid-period": target["BlueLightReductionCCTTargetPeriod"] = "invalid"
+            case "invalid-commit": target["BlueLightReductionCCTTargetCommit"] = 2
+            default: target["Unexpected"] = true
+            }
+            values[Brightness.target] = target
         case "race-mapping-before", "race-mapping-after":
             // A first deep step ends in mode 3. Restoring to that same mode
             // requires both a temporary switch to 2 and the switch back.
@@ -295,6 +316,15 @@ enum Fixture {
         editIfRequested()
         precondition(journalExists, "Attempted a write before creating the test journal")
         writes += 1
+        // A temperature-only target is readable after a restart but
+        // macOS silently ignores it when written back without a duration.
+        if key == Brightness.target, let target = value as? [String: Any],
+            target.count == 1
+                || (fault == "replay-failed-value-only" && target["BlueLightReductionCCTTargetPeriod"] as? Float == -1)
+        {
+            injected = true
+            return true
+        }
         if fault == "race-rejected", key == Brightness.range, edit == nil {
             // The very first write failed. The worker has never enabled Night Shift.
             simulateEdit()
@@ -646,7 +676,18 @@ struct Compatibility {
         let explicit = CommandLine.arguments.contains("--restore")
         let recover = explicit || CommandLine.arguments.contains("--recover-if-owned")
         let result = Engine.run(recoveryOnly: recover, explicitRestore: explicit)
-        let restored = NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original)
+        var expected = Fixture.original
+        if Fixture.fault.hasSuffix("-value-only") {
+            expected[Brightness.target] =
+                [
+                    "BlueLightReductionCCTTargetValue": Float(2700),
+                    "BlueLightReductionCCTTargetPeriod": Float(-1),
+                    "BlueLightReductionCCTTargetCommit": false,
+                ] as [String: Any]
+        }
+        let restored =
+            NSDictionary(dictionary: Fixture.values).isEqual(to: expected)
+            || NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original)
         if let edit = Fixture.edit {
             let unchanged = NSDictionary(dictionary: Fixture.values).isEqual(to: edit.settings)
             print("LIVE", Fixture.writes - edit.writes, Fixture.journalExists, unchanged)

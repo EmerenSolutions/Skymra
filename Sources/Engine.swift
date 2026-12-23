@@ -176,7 +176,7 @@ final class Engine {
         // Validate every writable field before rollback, then verify the
         // complete snapshot, including the white point, after restoration.
         let current = try live ?? Baseline.read(cb, requireWhite: false)
-        if !current.night.enabled && current.factor == 0 && current.settings == saved {
+        if !current.night.enabled && current.factor == 0 && saved.matchesRestored(current.settings) {
             guard cb.white != nil else { throw DisplayIssue("Cannot read the display white point.") }
         } else {
             try claim.check(current, saved: saved)
@@ -233,9 +233,7 @@ final class Engine {
         }
         let initial = wakeTarget ?? 6500
         let duration = immediate ? DisplayTransition.wake : DisplayTransition.prepare
-        claim.record {
-            $0.temperature = initial; $0.period = duration; $0.commit = false
-        }
+        claim.record { $0.requestTarget(initial, over: duration) }
         try cb.setCCT(initial, over: duration)
         guard
             try prepared(
@@ -393,9 +391,7 @@ final class Engine {
                         saved, wakeTarget: request, previous: record?.session?.wakeTarget,
                         adaptation: claim.adaptation))
             }
-            claim.record {
-                $0.temperature = request; $0.period = seconds; $0.commit = false
-            }
+            claim.record { $0.requestTarget(request, over: seconds) }
             try cb.setCCT(request, over: seconds)
         }
         last = target; settledAt = uptime + (waking ? 0.25 : Double(seconds))

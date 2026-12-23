@@ -5,12 +5,13 @@ import os
 from pathlib import Path
 import plistlib
 import select
+import struct
 import subprocess
 import tempfile
 
 
 def recovery(exe):
-    for suffix in ("", "-zero"):
+    for suffix in ("", "-zero", "-value-only"):
         for name, okay, details in replay_session(exe, suffix):
             yield name + suffix, okay, details
     for target in (3375.25, 1900):
@@ -178,6 +179,8 @@ def replay_session(exe, suffix, wake=None):
             okay &= (proc.returncode == 1 and retained and "REPLAY 0 true true " in proc.stdout)
         elif expected == "failed":
             okay &= proc.returncode == 1 and retained and " true false false" in proc.stdout
+        elif expected == "ignored":
+            okay &= proc.returncode == 1 and retained and proc.stdout.endswith("REPLAY 2 true true false\n")
         elif expected == "archive":
             okay &= (proc.returncode == 0 and not journal.exists() and "REPLAY 0 false true " in proc.stdout
                      and len(backups) == 1 and backups[0].read_bytes() == raw)
@@ -198,6 +201,28 @@ def replay_session(exe, suffix, wake=None):
 
     automatic = "--recover-if-owned"
     explicit = "--restore"
+    if suffix == "-value-only":
+        value = "BlueLightReductionCCTTargetValue"
+        idle = {value: 2700, "BlueLightReductionCCTTargetPeriod": -1.0, "BlueLightReductionCCTTargetCommit": False}
+        yield "expanded-target", baseline[target] == idle, repr(baseline[target])
+        yield "original-shape", *run(dict(baseline, **{target: {value: 2700}}), automatic, "idle", "already restored")
+        for key, changed in [(value, 2701), ("BlueLightReductionCCTTargetPeriod", 0.0),
+                             ("BlueLightReductionCCTTargetCommit", True)]:
+            altered = deepcopy(baseline)
+            altered[target][key] = changed
+            yield "different-" + key, *run(altered, automatic, "reject", "archive")
+        unfinished = deepcopy(baseline)
+        # Match the exact single-precision duration reported by CoreBrightness.
+        correction = struct.unpack("f", struct.pack("f", 0.65))[0]
+        unfinished[target].update(BlueLightReductionCCTTargetValue=1900.0, BlueLightReductionCCTTargetPeriod=correction)
+        yield "unconfirmed", *run(unfinished, automatic, "reject", "confirmation")
+        yield "ignored-restore", *run(unfinished, explicit, "ignored", "Restoration incomplete", "replay-failed")
+        yield "explicit-restore", *run(unfinished, explicit, "restore", "Restored and verified")
+        manual = deepcopy(snapshots[0])
+        manual[night]["BlueReductionEnabled"] = True
+        manual["BlueLightReductionFactor"]["BlueLightReductionFactorValue"] = 1.0
+        for command in (automatic, explicit):
+            yield "manual-override" + command, *run(manual, command, "reject", "conflict")
     yield "nothing-pending", *run(dict(baseline, journal=b""), explicit, "idle", "No pending")
     yield "startup-already-restored", *run(baseline, None, "idle", "READY")
     yield "startup-interrupted", *run(snapshots[0], None, "range", "READY")
