@@ -2,6 +2,23 @@
 
 Skymra runs two processes. The menu app calculates the schedule and the engine controls the display. Compare their combined cost during the same phase, with the same power source and display configuration. A steady daytime interval and a changing nighttime target have different workloads.
 
+## Skymra 1.0.1
+
+The verified [1.0.1 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.0.1) is 908,125 bytes compressed. The extracted app contains 1,160,247 bytes of regular files, 288 bytes more than 1.0.0.
+
+### Offline comparison with 1.0.0
+
+On macOS 27.3.1 (26C91), the two versions ran side by side with simulated display and location services. Each result is the median of three 15-second samples of both processes combined. The runs started 2.5 seconds apart. CPU time and interrupt wakeups are scaled to one minute.
+
+| Workload | Version | CPU time per minute | Peak sampled footprint | Interrupt wakeups per minute |
+| --- | --- | ---: | ---: | ---: |
+| Daylight | 1.0.0 | 0 ms | 5.27 MiB | 0 |
+| Daylight | 1.0.1 | 0 ms | 5.38 MiB | 0 |
+| Morning fade | 1.0.0 | 6.55 ms | 5.78 MiB | 12 |
+| Morning fade | 1.0.1 | 7.00 ms | 5.83 MiB | 12 |
+
+Both versions recorded zero disk bytes written in the sample windows. The fade CPU ranges overlapped. These short simulations do not measure display power or predict battery life. The live measurements below used a different workload.
+
 ## Skymra 1.0.0
 
 The verified [1.0.0 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.0.0) is 906,976 bytes compressed. The extracted app contains 1,159,959 bytes of regular files, about 1.2 MB. The measurements below used development builds with the same app source as 1.0.0. The comparison with 0.4.2 uses the earlier app source.
