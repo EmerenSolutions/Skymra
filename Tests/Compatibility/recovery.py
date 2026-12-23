@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import plistlib
 import select
+import struct
 import subprocess
 import tempfile
 
@@ -200,12 +201,21 @@ def replay_session(exe, suffix, wake=None):
     explicit = "--restore"
     if suffix == "-value-only":
         value = "BlueLightReductionCCTTargetValue"
-        yield "exact-target", baseline[target] == {value: 2700}, repr(baseline[target])
-        # A complete target with identical numeric fields is a different
-        # setting. Neither it nor a manual override can authorize recovery.
-        expanded = deepcopy(baseline)
-        expanded[target].update(BlueLightReductionCCTTargetPeriod=-1.0, BlueLightReductionCCTTargetCommit=False)
-        yield "expanded-target", *run(expanded, automatic, "reject", "archive")
+        idle = {value: 2700, "BlueLightReductionCCTTargetPeriod": -1.0, "BlueLightReductionCCTTargetCommit": False}
+        yield "expanded-target", baseline[target] == idle, repr(baseline[target])
+        yield "original-shape", *run(dict(baseline, **{target: {value: 2700}}), automatic, "idle", "already restored")
+        for key, changed in [(value, 2701), ("BlueLightReductionCCTTargetPeriod", 0.0),
+                             ("BlueLightReductionCCTTargetCommit", True)]:
+            altered = deepcopy(baseline)
+            altered[target][key] = changed
+            yield "different-" + key, *run(altered, automatic, "reject", "archive")
+        unfinished = deepcopy(baseline)
+        # Match the exact single-precision duration reported by CoreBrightness.
+        correction = struct.unpack("f", struct.pack("f", 0.65))[0]
+        unfinished[target].update(BlueLightReductionCCTTargetValue=1900.0, BlueLightReductionCCTTargetPeriod=correction)
+        yield "unconfirmed", *run(unfinished, automatic, "reject", "confirmation")
+        yield "ignored-restore", *run(unfinished, explicit, "failed", "Restoration incomplete", "replay-failed")
+        yield "explicit-restore", *run(unfinished, explicit, "restore", "Restored and verified")
         manual = deepcopy(snapshots[0])
         manual[night]["BlueReductionEnabled"] = True
         manual["BlueLightReductionFactor"]["BlueLightReductionFactorValue"] = 1.0

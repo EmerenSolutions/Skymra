@@ -176,7 +176,7 @@ final class Engine {
         // Validate every writable field before rollback, then verify the
         // complete snapshot, including the white point, after restoration.
         let current = try live ?? Baseline.read(cb, requireWhite: false)
-        if !current.night.enabled && current.factor == 0 && current.settings == saved {
+        if !current.night.enabled && current.factor == 0 && saved.matchesRestored(current.settings) {
             guard cb.white != nil else { throw DisplayIssue("Cannot read the display white point.") }
         } else {
             try claim.check(current, saved: saved)

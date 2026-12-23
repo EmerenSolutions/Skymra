@@ -123,7 +123,7 @@ enum RecoveryPlan {
         let saved = journal.saved
         let current = live.settings
         let idle = !live.night.enabled && live.factor == 0
-        if idle && current == saved { return .verified }
+        if idle && saved.matchesRestored(current) { return .verified }
         guard live.night.available, live.night.mode == 0 else { return .conflict }
 
         let hasRange = current.range == Engine.span && current.range != saved.range

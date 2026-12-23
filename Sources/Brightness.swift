@@ -168,15 +168,16 @@ struct Baseline: Codable, Equatable {
         targetForm = nil
     }
 
-    /// Keep the flat journal fields for compatibility. The placeholders
-    /// for an absent transition must never be written to CoreBrightness.
-    private var originalTarget: NSDictionary {
-        var target: [String: Any] = ["BlueLightReductionCCTTargetValue": temperature]
-        if targetForm == nil {
-            target["BlueLightReductionCCTTargetPeriod"] = period
-            target["BlueLightReductionCCTTargetCommit"] = commit
-        }
-        return target as NSDictionary
+    /// Only for an idle display. CoreBrightness reports just the value on
+    /// startup, but ignores a write without the transition fields. Accept
+    /// its explicit idle representation in this direction only, and keep
+    /// every other field exact. Active ownership checks remain strict.
+    func matchesRestored(_ live: Baseline) -> Bool {
+        if self == live { return true }
+        guard targetForm == .valueOnly, live.targetForm == nil else { return false }
+        var expanded = self
+        expanded.targetForm = nil
+        return expanded == live
     }
 
     /// Checks that settings are safe to write back, whether read from macOS
@@ -315,9 +316,15 @@ struct Baseline: Codable, Equatable {
             if !pending.settings.matchesTarget(self) {
                 claim.record {
                     $0.temperature = temperature; $0.period = period; $0.commit = commit
-                    $0.targetForm = targetForm
+                    $0.targetForm = nil
                 }
-                try? cb.put(Brightness.target, originalTarget)
+                try? cb.put(
+                    Brightness.target,
+                    [
+                        "BlueLightReductionCCTTargetValue": temperature,
+                        "BlueLightReductionCCTTargetPeriod": period,
+                        "BlueLightReductionCCTTargetCommit": commit,
+                    ] as NSDictionary)
             }
             if pending.night.enabled || pending.factor != 0 || pending.settings.fade != fade {
                 try? cb.put(
@@ -329,7 +336,7 @@ struct Baseline: Codable, Equatable {
             }
             DisplayPlatform.settle(250000)
             pending = try Baseline.read(cb)
-            if !pending.night.enabled, pending.factor == 0, pending.settings == self { return }
+            if !pending.night.enabled, pending.factor == 0, matchesRestored(pending.settings) { return }
             try claim.check(pending, saved: self)
         }
         throw DisplayIssue("Restoration incomplete. Check Displays and retry recovery.")

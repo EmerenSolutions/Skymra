@@ -20,7 +20,7 @@ A separate process saves the original settings in `~/Library/Application Support
 
 ### Night Shift after a restart
 
-Starting in 1.0.1, Skymra can start when macOS reports just the Night Shift temperature after a restart. It saves and restores that exact format. Skymra still requires the complete transition details to confirm its own adjustments. If you turned on Night Shift manually, turn it off in Displays and choose **Retry** when you want Skymra to resume.
+Skymra 1.0.1 can start when macOS reports just the Night Shift temperature after a restart. It records that format and restores the original temperature with an explicit idle transition when required. Skymra still requires complete transition details to confirm its own adjustments. If you turned on Night Shift manually, turn it off in Displays and choose **Retry** when you want Skymra to resume.
 
 ### Recovery in Skymra 1.0.0 and later
 

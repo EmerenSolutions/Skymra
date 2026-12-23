@@ -316,6 +316,15 @@ enum Fixture {
         editIfRequested()
         precondition(journalExists, "Attempted a write before creating the test journal")
         writes += 1
+        // A temperature-only target is readable after a restart but
+        // macOS silently ignores it when written back without a duration.
+        if key == Brightness.target, let target = value as? [String: Any],
+            target.count == 1
+                || (fault == "replay-failed-value-only" && target["BlueLightReductionCCTTargetPeriod"] as? Float == -1)
+        {
+            injected = true
+            return true
+        }
         if fault == "race-rejected", key == Brightness.range, edit == nil {
             // The very first write failed. The worker has never enabled Night Shift.
             simulateEdit()
@@ -667,7 +676,18 @@ struct Compatibility {
         let explicit = CommandLine.arguments.contains("--restore")
         let recover = explicit || CommandLine.arguments.contains("--recover-if-owned")
         let result = Engine.run(recoveryOnly: recover, explicitRestore: explicit)
-        let restored = NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original)
+        var expected = Fixture.original
+        if Fixture.fault.hasSuffix("-value-only") {
+            expected[Brightness.target] =
+                [
+                    "BlueLightReductionCCTTargetValue": Float(2700),
+                    "BlueLightReductionCCTTargetPeriod": Float(-1),
+                    "BlueLightReductionCCTTargetCommit": false,
+                ] as [String: Any]
+        }
+        let restored =
+            NSDictionary(dictionary: Fixture.values).isEqual(to: expected)
+            || NSDictionary(dictionary: Fixture.values).isEqual(to: Fixture.original)
         if let edit = Fixture.edit {
             let unchanged = NSDictionary(dictionary: Fixture.values).isEqual(to: edit.settings)
             print("LIVE", Fixture.writes - edit.writes, Fixture.journalExists, unchanged)
