@@ -179,6 +179,8 @@ def replay_session(exe, suffix, wake=None):
             okay &= (proc.returncode == 1 and retained and "REPLAY 0 true true " in proc.stdout)
         elif expected == "failed":
             okay &= proc.returncode == 1 and retained and " true false false" in proc.stdout
+        elif expected == "ignored":
+            okay &= proc.returncode == 1 and retained and proc.stdout.endswith("REPLAY 2 true true false\n")
         elif expected == "archive":
             okay &= (proc.returncode == 0 and not journal.exists() and "REPLAY 0 false true " in proc.stdout
                      and len(backups) == 1 and backups[0].read_bytes() == raw)
@@ -214,7 +216,7 @@ def replay_session(exe, suffix, wake=None):
         correction = struct.unpack("f", struct.pack("f", 0.65))[0]
         unfinished[target].update(BlueLightReductionCCTTargetValue=1900.0, BlueLightReductionCCTTargetPeriod=correction)
         yield "unconfirmed", *run(unfinished, automatic, "reject", "confirmation")
-        yield "ignored-restore", *run(unfinished, explicit, "failed", "Restoration incomplete", "replay-failed")
+        yield "ignored-restore", *run(unfinished, explicit, "ignored", "Restoration incomplete", "replay-failed")
         yield "explicit-restore", *run(unfinished, explicit, "restore", "Restored and verified")
         manual = deepcopy(snapshots[0])
         manual[night]["BlueReductionEnabled"] = True
