@@ -8,7 +8,7 @@ Skymra gradually warms your Mac’s display around sunset and gently fades back 
 
 **Light on CPU.** Skymra calculates sunrise and sunset on your Mac and schedules its next display update with a one-time timer. It pauses those updates when you switch it off.
 
-**[Download Skymra 1.0.0 (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v1.0.0/Skymra-1.0.0-arm64.zip)** · [SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/download/v1.0.0/Skymra-1.0.0-arm64.zip.sha256) · [Release notes](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.0.0)
+**[Download Skymra 1.0.1 (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v1.0.1/Skymra-1.0.1-arm64.zip)** · [SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/download/v1.0.1/Skymra-1.0.1-arm64.zip.sha256) · [Release notes](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.0.1)
 
 For Apple silicon Macs with macOS 27.x. Signed with Developer ID and notarized by Apple.
 
@@ -20,6 +20,7 @@ For Apple silicon Macs with macOS 27.x. Signed with Developer ID and notarized b
 
 | Environment | Coverage |
 | --- | --- |
+| M5 Pro MacBook Pro, built-in Liquid Retina XDR, macOS 27.3.1 | Skymra 1.0.1 applied the night setting, restored the original settings on quit and resumed on relaunch |
 | M5 Pro MacBook Pro, built-in Liquid Retina XDR, macOS 27.3 | Local display control and restoration tested on development builds |
 | Other Apple silicon Macs running macOS 27.x | Unverified. Requires an active, unmirrored built-in screen |
 | External displays | Unverified. System-wide changes can affect other screens |
@@ -30,7 +31,7 @@ Skymra uses Apple's private CoreBrightness framework to control Night Shift and 
 ## Install Skymra
 
 1. Quit other display color apps. In **System Settings > Displays > Night Shift**, set the schedule to **Off** and disable any manual override.
-2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v1.0.0/Skymra-1.0.0-arm64.zip), double-click it and drag **Skymra** into **Applications**.
+2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v1.0.1/Skymra-1.0.1-arm64.zip), double-click it and drag **Skymra** into **Applications**.
 3. Open **Skymra** and allow approximate location so it can calculate sunrise and sunset. Look for the sun over water in the menu bar.
 
 If the location prompt does not appear, check **System Settings > Privacy & Security > Location Services**.
@@ -97,7 +98,7 @@ SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" ./install.sh
 
 ## Development
 
-For the exact source of the download, use [v1.0.0](https://github.com/EmerenSolutions/Skymra/tree/v1.0.0). The main branch may include changes for upcoming releases.
+For the exact source of the download, use [v1.0.1](https://github.com/EmerenSolutions/Skymra/tree/v1.0.1). The main branch may include changes for upcoming releases.
 
 See [Contributing](CONTRIBUTING.md) for setup and pull requests, [Performance](Docs/Performance.md) for measurements and [AGENTS.md](AGENTS.md) for engineering guidance.
 
