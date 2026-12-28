@@ -25,3 +25,9 @@ For changes to signing, packaging or build numbers, also run `python3 Tests/Rele
 2. Describe the behavior before and after the change, how you tested it and any remaining hardware limitations. For UI changes, include a screenshot and check keyboard access and VoiceOver.
 3. For background work, compare [performance](Docs/Performance.md) under the same conditions. For schedule changes, include daylight saving, travel and polar cases. For display changes, test rejected or ignored writes and interrupted recovery. Crop city labels from screenshots. Omit coordinates, preferences and recovery files.
 4. Open a pull request against `main`. The `offline` check must pass on an up-to-date branch. Leave signing credentials, local measurements and generated bundles out of Git.
+
+## Where checks run
+
+Fork pull requests run the offline suite on a GitHub-hosted Mac. The public repository has no self-hosted runner. For owner pushes, a disposable macOS VM tests the exact commit offline with no shared folders or GitHub credentials. A GitHub-hosted job checks the owner's reported result for that commit. Same-repository owner pull requests also require the branch to contain the current base commit.
+
+The required check remains `offline`. Missing or unsuccessful results block merging. Local runs use the same Swift, packaging and simulated display checks as the hosted Mac job.
