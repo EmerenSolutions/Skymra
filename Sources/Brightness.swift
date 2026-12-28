@@ -168,10 +168,8 @@ struct Baseline: Codable, Equatable {
         targetForm = nil
     }
 
-    /// Only for an idle display. CoreBrightness reports just the value on
-    /// startup, but ignores a write without the transition fields. Accept
-    /// its explicit idle representation in this direction only, and keep
-    /// every other field exact. Active ownership checks remain strict.
+    /// Older sessions can return just the value on startup or its expanded
+    /// idle representation after a write. Never relax active ownership checks.
     func matchesRestored(_ live: Baseline) -> Bool {
         if self == live { return true }
         guard targetForm == .valueOnly, live.targetForm == nil else { return false }

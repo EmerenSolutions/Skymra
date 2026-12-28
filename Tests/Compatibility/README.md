@@ -15,3 +15,5 @@ The update tests restart the worker with different simulated macOS build IDs. Th
 Wake tests verify that Skymra preloads its solar target before enabling Night Shift, checks the session and strength, preserves the deep warmth limit and resumes smooth transitions. A simulated dawn crosses 07:00 and returns to the original settings in daylight. Only an overnight hardware observation can establish how macOS handles that cutoff.
 
 Crash tests replay ordinary fades and zero-duration writes in fresh helpers. A wake needs its recorded target and matching live settings. The tests interrupt changes to True Tone, repeat wake events and introduce manual overrides. A rejected recovery must preserve the journal and make zero display writes.
+
+The warm-ramp fixtures model a display where a direct temperature request still affects white with Night Shift off. They cover Off, an interrupted fade, a subsequent evening, a stuck white point despite accepted settings and a restart with only the temperature available. The daylight trace starts from the neutral request and replays each write while entering deep warmth.

@@ -98,6 +98,7 @@ final class Engine {
             guard state.night.mode == 0 else { return (2, "Turn off the Night Shift schedule in Displays.") }
             if let saved {
                 let plan = RecoveryPlan.plan(journal: saved, live: state)
+                if plan == .verified { try saved.checkWhite(cb) }
                 guard !disputed || plan == .verified else { return (2, RecoveryPlan.conflict.explanation) }
                 guard state.night.enabled, plan == .restore else { return (2, plan.explanation) }
                 guard state.night.controlled, state.factor == 1 else {
@@ -107,6 +108,11 @@ final class Engine {
             }
             guard !state.night.enabled, state.factor == 0 else {
                 return (2, "Night Shift is already active. Turn it off before starting Skymra.")
+            }
+            if !state.settings.toneEnabled, let white = cb.white, white.0 > 0.40 {
+                return (
+                    2, "Warm white point with Night Shift and True Tone off. Check Displays before starting Skymra."
+                )
             }
             return (0, "Display settings are readable and ready for Skymra.")
         } catch {
@@ -136,6 +142,7 @@ final class Engine {
         let plan = RecoveryPlan.plan(journal: journal, live: live)
         switch plan {
         case .verified:
+            try journal.checkWhite(cb)
             try finishRecovery()
             recoveryMessage = "Display settings already restored. No display changes made."
         case .superseded where explicit:
@@ -171,18 +178,23 @@ final class Engine {
     /// Restores the saved settings and removes the journal only after verification.
     /// If restoration fails, the journal remains available for a later recovery attempt.
     func restore(recovering live: Baseline.Snapshot? = nil) throws {
-        guard let saved = original else { return }
+        guard let journal = record else { return }
         // A missing white-point reading may itself have triggered cleanup.
         // Validate every writable field before rollback, then verify the
         // complete snapshot, including the white point, after restoration.
         let current = try live ?? Baseline.read(cb, requireWhite: false)
-        if !current.night.enabled && current.factor == 0 && saved.matchesRestored(current.settings) {
+        if !current.night.enabled && current.factor == 0 && journal.matchesIdle(current.settings) {
             guard cb.white != nil else { throw DisplayIssue("Cannot read the display white point.") }
         } else {
-            try claim.check(current, saved: saved)
-            try saved.reinstate(cb, recovering: current, claim: &claim)
+            try claim.check(current, saved: journal.saved)
+            // An interruption before the first CCT write needs no new target.
+            let untouched =
+                journal.saved.matchesTarget(current.settings) && !current.night.enabled && current.factor == 0
+            let destination = untouched ? journal.saved : journal.idleSettings
+            try destination.reinstate(cb, recovering: current, claim: &claim)
         }
-        try health.verifyRestore(cb, saved: saved)
+        try health.verifyRestore(cb, journal: journal)
+        try journal.checkWhite(cb)
         try finishRecovery()
         health.didRestore()
         claim = DisplayClaim()
@@ -193,6 +205,13 @@ final class Engine {
     /// Update the baseline and wake intent together before a zero-period
     /// request. A normal fade never needs a journal rewrite per step.
     private func save(_ entry: DisplayJournal) throws {
+        var entry = entry
+        if let record {
+            entry.session?.whiteX = record.session?.whiteX
+        } else if !entry.saved.toneEnabled {
+            guard let white = cb.white else { throw DisplayIssue("Cannot read the display white point.") }
+            entry.session?.whiteX = white.0
+        }
         try JSONEncoder().encode(entry).write(to: Self.journal, options: .atomic)
         if health.needsApply, try Self.recoverySettings() != entry {
             throw DisplayIssue("macOS update check failed. Could not verify display recovery settings.")
@@ -232,7 +251,7 @@ final class Engine {
             try cb.enabled(cb.tone, false)
         }
         let initial = wakeTarget ?? 6500
-        let duration = immediate ? DisplayTransition.wake : DisplayTransition.prepare
+        let duration = immediate ? DisplayTransition.wake : DisplayTransition.preparation(from: baseline)
         claim.record { $0.requestTarget(initial, over: duration) }
         try cb.setCCT(initial, over: duration)
         guard

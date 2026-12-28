@@ -42,11 +42,11 @@ struct UpdateHealth {
         if stage == .applied { stage = .pending }
     }
 
-    func verifyRestore(_ cb: Brightness, saved: Baseline) throws {
+    func verifyRestore(_ cb: Brightness, journal: DisplayJournal) throws {
         guard stage == .applied else { return }
         // Recheck after the regular restore has succeeded to catch late changes.
         DisplayPlatform.settle(150_000)
-        guard let live = try? Baseline.capture(cb, verifying: true), saved.matchesRestored(live) else {
+        guard let live = try? Baseline.capture(cb, verifying: true), journal.matchesIdle(live) else {
             throw DisplayIssue("macOS update check failed. Could not verify display restoration.")
         }
     }

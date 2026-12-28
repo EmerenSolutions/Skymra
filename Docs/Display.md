@@ -18,9 +18,13 @@ While active it controls Night Shift and temporarily overrides True Tone. Below 
 
 A separate process saves the original settings in `~/Library/Application Support/Skymra/Display.json` before making changes. It restores them when switched off, during daylight, on sleep notification, on quit or when the main process exits unexpectedly. After an interrupted restore, the next launch retries. Leave the file in place while recovery is pending.
 
-### Night Shift after a restart
+### Daylight and Off in Skymra 1.0.2
 
-Skymra 1.0.1 can start when macOS reports just the Night Shift temperature after a restart. It records that format and restores the original temperature with an explicit idle transition when required. Skymra still requires complete transition details to confirm its own adjustments. If you turned on Night Shift manually, turn it off in Displays and choose **Retry** when you want Skymra to resume.
+macOS can report a warm Night Shift temperature while Night Shift is off, including a temperature without a transition after a restart. On macOS 27.3.1, requesting 2700 K during cleanup can leave the display amber at zero strength. Setting the strength to zero again did not clear the tint. A temporary 6500 K request returned the reported white point to daylight.
+
+When True Tone starts off, Skymra records the software white point’s CIE x coordinate in the recovery file. For a neutral starting point (x up to 0.36) and an uncommitted idle temperature below 6500 K, Skymra requests 6500 K over 0.1 seconds when releasing its temperature override. This can change the live Night Shift slider reading. The request uses the non-committing setting. Skymra retains the original target in the recovery file for ownership checks until restoration succeeds. If macOS has already restored the original settings and white point, Skymra leaves them alone.
+
+If x is more than 0.02 above the starting value, Skymra reports the residual warmth and keeps the recovery file. The comparison is skipped for older journals without a reading and when True Tone was originally on, since room lighting can change the white point. Without a journal, `--check` flags x above 0.40 when both controls are off. These thresholds are heuristics. A warm display preset can also trigger a warning. Without a saved session, Skymra leaves the display alone.
 
 ### Recovery in Skymra 1.0.0 and later
 
@@ -32,7 +36,7 @@ If startup, an adjustment or restoration takes longer than five seconds of awake
 
 On screen sleep, Skymra requests restoration. When the display wakes and the user session is active, it recalculates the current solar target before enabling warmth. The journal records this immediate transition separately so recovery can distinguish it from a manual change. Skymra compares the display with its saved settings and the values it requested before writing again.
 
-- If the original settings are already in place, Skymra clears the journal without writing to the display.
+- If the original settings and the expected white point are already in place, Skymra clears the journal without writing to the display.
 - A recognizable interrupted adjustment can be restored automatically. If only partial evidence remains, quit Skymra and use `--restore` to confirm recovery.
 - If new settings have replaced the old ones, `--restore` keeps the new settings and archives the journal as `Display-<id>.superseded`.
 - Conflicting settings block recovery, including `--restore`. Skymra retains the journal and can leave an empty `Display.conflict` marker so a relaunch respects the change. Check Night Shift, its schedule and True Tone in Displays. Quit other display controllers and run `--check` before retrying.
