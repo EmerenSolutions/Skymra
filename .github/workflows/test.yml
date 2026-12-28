@@ -6,28 +6,67 @@ on:
 
 permissions:
   contents: read
+  statuses: read
 
 jobs:
   offline:
-    # Hosted runner for compilation and simulated tests only. Never launch
-    # the app or run the real display controller on a CI machine.
-    runs-on: macos-26
-    timeout-minutes: 15
+    # Only owner pushes are tested in the disposable offline Mac VM.
+    # A same-repository PR verifies its exact head, with main up to date.
+    # Forks and other contributors stay entirely on GitHub-hosted Macs.
+    runs-on: >-
+      ${{ github.repository_id == '1503960724' && github.actor_id == '217305158' &&
+          (github.event_name == 'push' || (github.event.pull_request.head.repo.id == 1503960724 &&
+          github.event.pull_request.user.id == 217305158)) && 'ubuntu-24.04' || 'macos-26' }}
+    timeout-minutes: 45
     steps:
+      - name: Verify the owner’s offline Mac results for this commit
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          if [[ -n "$BASE_SHA" ]]; then
+            base=$(gh api "$repo/compare/$BASE_SHA...$HEAD_SHA" --jq .merge_base_commit.sha)
+            [[ "$base" == "$BASE_SHA" ]] || { echo "Update the branch from main before testing."; exit 1; }
+          fi
+          echo "Checking offline Mac tests for $HEAD_SHA"
+          for attempt in {1..120}; do
+            result=$(gh api "$repo/commits/$HEAD_SHA/statuses?per_page=100" |
+              jq -er '[.[] | select(.context == "Skymra macOS VM")][0] |
+                if . == null then "waiting" elif .creator.id != 217305158 then "unknown" else .state end')
+            case "$result" in
+              success) echo "Offline Mac tests passed for $HEAD_SHA"; exit 0 ;;
+              waiting|pending) sleep 20 ;;
+              *) echo "Offline Mac status: $result"; exit 1 ;;
+            esac
+          done
+          echo "No verified result. Check the Mac queue before retrying."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: runner.os == 'macOS'
         with:
           persist-credentials: false
       - name: Compile the opt-in performance sampler without running it
+        if: runner.os == 'macOS'
         run: xcrun clang -O2 -Wall -Wextra -Werror Tests/performance.c -o "$RUNNER_TEMP/measure"
       - name: Check formatting and lint
+        if: runner.os == 'macOS'
         run: |
           ./Tools/quality.sh setup
           ./Tools/quality.sh
       - name: Test release packaging without credentials
+        if: runner.os == 'macOS'
         run: python3 Tests/ReleaseTests.py
       - name: Run offline tests
+        if: runner.os == 'macOS'
         run: ./test.sh
       - name: Check parallel builds, location permission and ZIP round trip
+        if: runner.os == 'macOS'
         run: |
           ./Tools/test-packaging.sh
           test -z "$(git status --porcelain)"
