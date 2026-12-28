@@ -34,6 +34,9 @@ def build(root):
 
 
 def cases():
+    yield "warm-ramp", "3400", "success", ""
+    yield "warm-ramp-next", "2100", "success", ""
+    yield "warm-ramp-stuck", "3400", "restore", "still appears warm"
     yield "control", "2100", "success", ""
     yield "control-value-only", "1900", "success", ""
     yield "control-value-only", "wake 2700", "success", ""
@@ -82,7 +85,6 @@ def cases():
     for key in ("LabShift", "ColorAdaptationMode", "ColorAdaptationModeMapping"):
         yield "exit-" + key, "2100\n3400", "leaving", "did not apply"
     yield "queued", "3400\n3100\noff\nsync 3150\nwake 3150\nretry\n3200", "queued", "did not apply"
-    # Keep this case last. The worker must leave the recovery file in place.
     yield "cannot-restore", "2100\noff 42", "restore", "Restoration incomplete"
 
 
@@ -146,6 +148,8 @@ def run(exe, fault, command, phase, message):
             return "FAIL", f"VerifiedOSBuild {recorded!r}, expected {expected!r}\n{child.stdout}"
     if phase == "restore":
         result = lines[:2] == ["READY", "OK"] and injected == retained == "true" and restored == "false" and journal.exists()
+        if result:
+            journal.rename(root / (fault + "-retained.json"))
     else:
         result = retained == "false" and restored == "true" and not journal.exists()
         result &= (int(writes) == 0) == (phase in ("startup", "baseline"))
@@ -179,6 +183,8 @@ def identified_commands(exe):
     marker = directory / "VerifiedOSBuild"
     env = {"HOME": str(root), "CFFIXED_USER_HOME": str(root), "TEST_OS_BUILD": OS_BUILD}
     for fault, commands, replies in [
+        ("warm-ramp", "set 21 wake 2100\nset 22 3400\noff 23", ["APPLIED 21", "APPLIED 22", "RESTORED 23"]),
+        ("warm-ramp", "set 31 3400\noff 32", ["APPLIED 31", "RESTORED 32"]),
         ("control", "set 41 3400\nset 42 sync 2100\noff 43", ["APPLIED 41", "APPLIED 42", "RESTORED 43"]),
         ("control", "set 51 wake 3400\nset 52 2100\noff 53", ["APPLIED 51", "APPLIED 52", "RESTORED 53"]),
         ("ignore-evening", "set 7 3400\nset 8 3000\noff 9", ["ERROR", "RESTORED 9"]),
@@ -206,6 +212,8 @@ def diagnostics(exe):
     env = {"HOME": str(root), "CFFIXED_USER_HOME": str(root), "TEST_OS_BUILD": OS_BUILD}
     for fault, saved, code, word in [
         ("control", None, 0, "ready"), ("active", snapshot, 0, "override"),
+        ("live-tone", None, 2, "Warm white point"),
+        ("live-tone", dict(snapshot, toneEnabled=False, skymraSession={"whiteX": 0.313}), 1, "still appears warm"),
         ("control-value-only", None, 0, "ready"),
         ("manual-value-only", None, 2, "already active"),
         ("timed-active", dict(snapshot, skymraSession={}), 2, "conflict"),

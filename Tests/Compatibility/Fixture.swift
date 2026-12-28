@@ -50,6 +50,12 @@ enum Fixture {
         return class_getInstanceMethod(cls, NSSelectorFromString(selector))
     }
 
+    static let daylight: [String: Any] = [
+        "BlueLightReductionCCTTargetValue": Float(6500),
+        "BlueLightReductionCCTTargetPeriod": Float(0.1),
+        "BlueLightReductionCCTTargetCommit": false,
+    ]
+
     static let original: [String: Any] = {
         var values: [String: Any] = [
             "CBBlueReductionStatus": night(false),
@@ -66,6 +72,14 @@ enum Fixture {
             Brightness.factor: factor(false, fade: 0),
             "ColorRamp": ["ColorRampWhitePointTarget": [0.46, 0.41]],
         ]
+        if fault.hasPrefix("warm-ramp") || fault.hasSuffix("-daylight") {
+            values[Brightness.range] = [Float(2700), 4100, 6000]
+            values["ColorAdaptationEnabled"] = false
+            values["ColorRamp"] = ["ColorRampWhitePointTarget": [0.322, 0.338]]
+            if fault == "warm-ramp-next" || fault.hasSuffix("-daylight") {
+                values[Brightness.target] = daylight
+            }
+        }
         if fault == "live-tone" { values["ColorAdaptationEnabled"] = false }
         if fault.hasSuffix("-zero") {
             values["ColorAdaptationEnabled"] = false
@@ -74,6 +88,7 @@ enum Fixture {
         // After reboot on macOS 27.3.1 the system can report only the
         // temperature, even with a manual Night Shift override in effect.
         if fault.hasSuffix("-value-only") {
+            values["ColorRamp"] = ["ColorRampWhitePointTarget": [0.313, 0.329]]
             values[Brightness.range] = [Float(2700), 4100, 6000]
             values[Brightness.target] = ["BlueLightReductionCCTTargetValue": Float(2700)]
             values[Brightness.factor] = factor(false)
@@ -320,7 +335,7 @@ enum Fixture {
         // macOS silently ignores it when written back without a duration.
         if key == Brightness.target, let target = value as? [String: Any],
             target.count == 1
-                || (fault == "replay-failed-value-only" && target["BlueLightReductionCCTTargetPeriod"] as? Float == -1)
+                || (fault == "replay-failed-value-only" && target["BlueLightReductionCCTTargetValue"] as? Float == 6500)
         {
             injected = true
             return true
@@ -377,6 +392,19 @@ enum Fixture {
             setNightStatus(value as! [String: Any])
         } else {
             values[key] = value
+        }
+        // A direct CCT request drives the ramp even with Night Shift off.
+        // Toggling the switch or writing zero strength does not clear it.
+        if fault.hasPrefix("warm-ramp"), key == Brightness.target,
+            let target = value as? [String: Any], let k = target["BlueLightReductionCCTTargetValue"] as? Float
+        {
+            if !nightOn && !activeTargets.isEmpty {
+                precondition(k == 6500 && Brightness.flag(target["BlueLightReductionCCTTargetCommit"]) == false)
+                if fault == "warm-ramp-stuck" { injected = true }
+            }
+            values["ColorRamp"] =
+                k == 6500 && !injected
+                ? original["ColorRamp"] : ["ColorRampWhitePointTarget": [0.461, 0.413]]
         }
         if key == Brightness.target { targetWrites += 1 }
         if fault.hasPrefix("trace") {
@@ -677,13 +705,8 @@ struct Compatibility {
         let recover = explicit || CommandLine.arguments.contains("--recover-if-owned")
         let result = Engine.run(recoveryOnly: recover, explicitRestore: explicit)
         var expected = Fixture.original
-        if Fixture.fault.hasSuffix("-value-only") {
-            expected[Brightness.target] =
-                [
-                    "BlueLightReductionCCTTargetValue": Float(2700),
-                    "BlueLightReductionCCTTargetPeriod": Float(-1),
-                    "BlueLightReductionCCTTargetCommit": false,
-                ] as [String: Any]
+        if Fixture.fault.hasSuffix("-value-only") || Fixture.fault.hasPrefix("warm-ramp") {
+            expected[Brightness.target] = Fixture.daylight
         }
         let restored =
             NSDictionary(dictionary: Fixture.values).isEqual(to: expected)

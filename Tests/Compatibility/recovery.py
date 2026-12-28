@@ -11,7 +11,7 @@ import tempfile
 
 
 def recovery(exe):
-    for suffix in ("", "-zero", "-value-only"):
+    for suffix in ("", "-zero", "-value-only", "-daylight"):
         for name, okay, details in replay_session(exe, suffix):
             yield name + suffix, okay, details
     for target in (3375.25, 1900):
@@ -147,6 +147,8 @@ def replay_session(exe, suffix, wake=None):
                               text=True, timeout=10)
 
     commands = f"wake {wake}\n" if wake else "3400\n2100\n2050\n3400\n1900\n1901\n"
+    if suffix == "-daylight":
+        commands = "2100\n2050\n3400\n1900\n1901\n"
     trace = worker("trace" + suffix, commands=commands + "off 42\n")
     steps = sorted(directory.glob("step-*.plist"), key=lambda f: int(f.stem.split("-")[1]))
     okay = (trace.returncode == 0 and not journal.exists() and len(steps) > (7 if wake else 25)
@@ -203,8 +205,13 @@ def replay_session(exe, suffix, wake=None):
     explicit = "--restore"
     if suffix == "-value-only":
         value = "BlueLightReductionCCTTargetValue"
-        idle = {value: 2700, "BlueLightReductionCCTTargetPeriod": -1.0, "BlueLightReductionCCTTargetCommit": False}
-        yield "expanded-target", baseline[target] == idle, repr(baseline[target])
+        short = struct.unpack("f", struct.pack("f", 0.1))[0]
+        idle = {value: 6500, "BlueLightReductionCCTTargetPeriod": short, "BlueLightReductionCCTTargetCommit": False}
+        saved = json.loads(baseline["journal"])
+        yield "neutral-target", baseline[target] == idle and saved["temperature"] == 2700, repr(baseline[target])
+        warm = dict(baseline, ColorRamp={"ColorRampWhitePointTarget": [0.461, 0.413]})
+        for command in (automatic, explicit):
+            yield "stale-ramp" + command, *run(warm, command, "reject", "still appears warm")
         yield "original-shape", *run(dict(baseline, **{target: {value: 2700}}), automatic, "idle", "already restored")
         for key, changed in [(value, 2701), ("BlueLightReductionCCTTargetPeriod", 0.0),
                              ("BlueLightReductionCCTTargetCommit", True)]:

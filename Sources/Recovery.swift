@@ -5,6 +5,13 @@ import Foundation
 enum DisplayTransition {
     static let wake: Float = 0
     static let prepare: Float = 0.1
+    /// After a neutral restore the next session can start at 6500/0.1.
+    /// Keep its preparation distinct from that idle target so a crash
+    /// before the first fade step still has an identifiable request.
+    static func preparation(from saved: Baseline) -> Float {
+        saved.temperature == 6500 && saved.period == prepare && !saved.commit ? 0.12 : prepare
+    }
+
     static let jump: Float = 2
     static let step: Float = 4.8
     static let correction: Float = 0.65
@@ -41,12 +48,14 @@ struct DisplayJournal: Codable, Equatable {
     }
 
     struct Session: Codable, Equatable {
+        var whiteX: Double?
         let wakeTarget: Float?
         let previousWakeTarget: Float?
         let adaptation: Adaptation?
         let pendingTone: ToneChange?
 
         func validate() throws {
+            if let whiteX, !(whiteX > 0 && whiteX < 1) { throw DisplayIssue("Invalid baseline white point.") }
             for target in [wakeTarget, previousWakeTarget].compactMap({ $0 }) {
                 guard (1900..<6500).contains(target) else { throw DisplayIssue("Invalid wake target.") }
             }
@@ -68,7 +77,37 @@ struct DisplayJournal: Codable, Equatable {
     }
 
     let saved: Baseline
-    let session: Session?
+    var session: Session?
+
+    /// On macOS 27.3.1 an idle Night Shift slider value can be warm while
+    /// the screen is neutral. Replaying it as a CCT request applies the tint
+    /// even at zero strength. Leave the slider uncommitted and return the
+    /// live ramp to daylight. Keep the actual baseline for ownership checks.
+    var idleSettings: Baseline {
+        guard !saved.toneEnabled, let x = session?.whiteX, x <= 0.36,
+            !saved.commit, saved.period == -1, saved.temperature < 6500
+        else { return saved }
+        var idle = saved
+        idle.requestTarget(6500, over: DisplayTransition.prepare)
+        return idle
+    }
+
+    /// The OS can restore the original settings on its own. Both shapes
+    /// still require a matching white point before discarding the journal.
+    func matchesIdle(_ live: Baseline) -> Bool {
+        saved.matchesRestored(live) || idleSettings.matchesRestored(live)
+    }
+
+    /// True Tone can legitimately move white with ambient light. For a fixed
+    /// baseline, flag a large shift toward amber while allowing small drift.
+    func checkWhite(_ cb: Brightness) throws {
+        guard !saved.toneEnabled, let x = session?.whiteX else { return }
+        guard let current = cb.white else { throw DisplayIssue("Cannot read the display white point.") }
+        guard current.0 <= x + 0.02 else {
+            throw DisplayIssue("Display still appears warm. Check Displays and retry recovery.")
+        }
+    }
+
     private enum CodingKeys: String, CodingKey { case skymraSession }
 
     init(
@@ -123,7 +162,7 @@ enum RecoveryPlan {
         let saved = journal.saved
         let current = live.settings
         let idle = !live.night.enabled && live.factor == 0
-        if idle && saved.matchesRestored(current) { return .verified }
+        if idle && journal.matchesIdle(current) { return .verified }
         guard live.night.available, live.night.mode == 0 else { return .conflict }
 
         let hasRange = current.range == Engine.span && current.range != saved.range
@@ -149,7 +188,7 @@ enum RecoveryPlan {
                 guard idle, live.night.override == 0 else { return .conflict }
             }
         }
-        let hasTarget = !sameTarget && (waking || current.skymraTarget)
+        let hasTarget = !sameTarget && (waking || current.skymraTarget(from: saved))
         let sameTone = current.matchesTone(saved)
         let sameRange = current.range == saved.range
         let knownFade = current.fade == saved.fade || current.fade == -1
@@ -200,9 +239,9 @@ extension Baseline {
     }
 
     /// Periods used by acquisition, the normal ramp and protective adjustments.
-    fileprivate var skymraTarget: Bool {
+    fileprivate func skymraTarget(from saved: Baseline) -> Bool {
         guard targetForm == nil, !commit && (1900...6500).contains(temperature) else { return false }
-        return (temperature == 6500 && period == DisplayTransition.prepare)
+        return (temperature == 6500 && period == DisplayTransition.preparation(from: saved))
             || period == DisplayTransition.jump || period == DisplayTransition.step
             || period == DisplayTransition.correction
     }
