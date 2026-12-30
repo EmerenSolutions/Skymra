@@ -57,6 +57,7 @@ final class Engine {
     private(set) var recoveryMessage = "No pending display recovery."
     private var last: Double?
     private var deep = false
+    private var awaitingWhite = false
     private var trim = 0.0
     private var mode = 2
     private var lastStrength: Float = -1
@@ -177,29 +178,53 @@ final class Engine {
 
     /// Restores the saved settings and removes the journal only after verification.
     /// If restoration fails, the journal remains available for a later recovery attempt.
-    func restore(recovering live: Baseline.Snapshot? = nil) throws {
+    func restore(recovering live: Baseline.Snapshot? = nil, sleeping: Bool = false) throws {
         guard let journal = record else { return }
         // A missing white-point reading may itself have triggered cleanup.
         // Validate every writable field before rollback, then verify the
         // complete snapshot, including the white point, after restoration.
         let current = try live ?? Baseline.read(cb, requireWhite: false)
-        if !current.night.enabled && current.factor == 0 && journal.matchesIdle(current.settings) {
-            guard cb.white != nil else { throw DisplayIssue("Cannot read the display white point.") }
-        } else {
+        if !journal.matchesIdle(current) {
+            guard !awaitingWhite else { try DisplayClaim.refuseChange() }
             try claim.check(current, saved: journal.saved)
             // An interruption before the first CCT write needs no new target.
             let untouched =
                 journal.saved.matchesTarget(current.settings) && !current.night.enabled && current.factor == 0
             let destination = untouched ? journal.saved : journal.idleSettings
-            try destination.reinstate(cb, recovering: current, claim: &claim)
+            try destination.reinstate(cb, recovering: current, journal: journal, claim: &claim)
+        }
+        do {
+            try verifyWhite(journal)
+        } catch {
+            // Only an explicit sleep request with every writable field
+            // already restored may leave white verification pending.
+            guard sleeping, !Self.disputed else { throw error }
+            awaitingWhite = true
+            deep = false
+            return
         }
         try health.verifyRestore(cb, journal: journal)
-        try journal.checkWhite(cb)
         try finishRecovery()
+        awaitingWhite = false
         health.didRestore()
         claim = DisplayClaim()
         record = nil; last = nil; deep = false; limited = false
         lastStrength = -1; trim = 0; expectedLab = nil
+    }
+
+    /// The sensor can lag behind screen wake. Re-read the full snapshot
+    /// after each wait and refuse edits without writing to the display.
+    private func verifyWhite(_ journal: DisplayJournal) throws {
+        if awaitingWhite {
+            for delay: UInt32 in [80_000, 160_000, 320_000] {
+                if (try? journal.checkWhite(cb)) != nil { return }
+                DisplayPlatform.settle(delay)
+                guard journal.matchesIdle(try Baseline.read(cb, requireWhite: false)) else {
+                    try DisplayClaim.refuseChange()
+                }
+            }
+        }
+        try journal.checkWhite(cb)
     }
 
     /// Update the baseline and wake intent together before a zero-period
@@ -364,9 +389,11 @@ final class Engine {
         let waking = reason == .wake
         let revalidate = waking || reason == .sync
         let force = reason == .correction
-        if let saved = original {
+        if awaitingWhite { try restore() }
+        if let journal = record {
+            let saved = journal.saved
             let state = try Baseline.read(cb, requireWhite: false)
-            let idle = !state.night.enabled && state.factor == 0 && state.settings == saved
+            let idle = journal.matchesIdle(state)
             if !idle { try claim.check(state, saved: saved) }
             if idle || (revalidate && !claim.matchesRequest(state)) {
                 health.cancelCycle()
@@ -551,6 +578,11 @@ final class Engine {
                                 if line == "retry" { failed = false; continue }
                                 // Only this reply, after verified restoration, can acknowledge
                                 // the corresponding off request. Keep plain off for CLI clients.
+                                if line.hasPrefix("sleep "), let request = UInt64(line.dropFirst(6)) {
+                                    try engine.restore(sleeping: true)
+                                    print((engine.awaitingWhite ? "DEFERRED " : "RESTORED ") + String(request))
+                                    continue
+                                }
                                 if line.hasPrefix("off "), let request = UInt64(line.dropFirst(4)) {
                                     try engine.restore()
                                     print("RESTORED \(request)")

@@ -17,7 +17,8 @@ final class DisplayEngineClient {
     private var startupFailed = false
     private var stopped = false
     private var cleanupRequested = false
-    private enum Request { case startup, restore, target(Double) }
+    private var verifyOnWake = false
+    private enum Request { case startup, restore, sleep, target(Double) }
     private var pending: Request?
     private var sequence: UInt64 = 0
     private var queued: (value: Double, revalidate: Bool, wake: Bool)?
@@ -126,10 +127,14 @@ final class DisplayEngineClient {
     /// Keep one target in the pipe and only the latest replacement in memory.
     /// Off takes priority and invalidates both. After restoration the caller
     /// recomputes the current schedule instead of replaying an old request.
-    func send(_ value: Double?, revalidate: Bool = false, wake: Bool = false) {
+    func send(_ value: Double?, revalidate: Bool = false, wake: Bool = false, sleeping: Bool = false) {
         guard ready, issue.isEmpty, !stopped else { return }
+        if verifyOnWake {
+            if !sleeping && pending == nil { requestRestore() }
+            return
+        }
         if case .target(let current) = pending {
-            guard let value else { requestRestore(); return }
+            guard let value else { requestRestore(sleeping: sleeping); return }
             let immediate = wake || queued?.wake == true
             let sync = revalidate || queued?.revalidate == true
             queued = immediate || sync || current != value ? (value, sync, immediate) : nil
@@ -137,7 +142,7 @@ final class DisplayEngineClient {
         }
         guard pending == nil else { return }
         guard let value else {
-            if confirmedTarget != nil { requestRestore() }
+            if confirmedTarget != nil { requestRestore(sleeping: sleeping) }
             return
         }
         guard wake || revalidate || value != confirmedTarget else { return }
@@ -172,12 +177,12 @@ final class DisplayEngineClient {
         }
     }
 
-    private func requestRestore() {
+    private func requestRestore(sleeping: Bool = false) {
         warning = ""
         confirmedTarget = nil
         queued = nil
-        awaitConfirmation(.restore)
-        _ = write("off \(sequence)")
+        awaitConfirmation(sleeping ? .sleep : .restore)
+        _ = write((sleeping ? "sleep " : "off ") + String(sequence))
     }
 
     /// One disarmed timer between requests. DispatchTime uses uptime, so
@@ -206,7 +211,7 @@ final class DisplayEngineClient {
         switch pending {
         case .target: operation = "adjustment"
         case .startup: operation = "controller startup"
-        case .restore: operation = "restoration"
+        case .restore, .sleep: operation = "restoration"
         }
         fail("Display \(operation) timed out. Check Displays and retry.")
         onChange()
@@ -241,10 +246,22 @@ final class DisplayEngineClient {
             guard case .startup = pending else { return }
             ready = true
             cancelDeadline()
+            verifyOnWake = false
             restoration = .idle
-        } else if line.hasPrefix("RESTORED ") {
-            guard case .restore = pending, line == "RESTORED \(sequence)" else { return }
+        } else if line.hasPrefix("DEFERRED ") {
+            guard case .sleep = pending, line == "DEFERRED \(sequence)" else { return }
+            // No deadline while the panel is dark. The next awake update
+            // verifies Off before recomputing the current solar target.
             cancelDeadline()
+            verifyOnWake = true
+        } else if line.hasPrefix("RESTORED ") {
+            switch pending {
+            case .restore, .sleep: break
+            default: return
+            }
+            guard line == "RESTORED \(sequence)" else { return }
+            cancelDeadline()
+            verifyOnWake = false
             restoration = .confirmed
         } else if line.hasPrefix("APPLIED ") {
             guard case .target(let value) = pending else { return }

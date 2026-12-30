@@ -46,7 +46,9 @@ struct UpdateHealth {
         guard stage == .applied else { return }
         // Recheck after the regular restore has succeeded to catch late changes.
         DisplayPlatform.settle(150_000)
-        guard let live = try? Baseline.capture(cb, verifying: true), journal.matchesIdle(live) else {
+        guard let live = try? Baseline.read(cb, requireWhite: false), journal.matchesIdle(live),
+            (try? journal.checkWhite(cb)) != nil
+        else {
             throw DisplayIssue("macOS update check failed. Could not verify display restoration.")
         }
     }

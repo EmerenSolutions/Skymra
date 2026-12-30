@@ -80,6 +80,7 @@ enum Fixture {
                 values[Brightness.target] = daylight
             }
         }
+        if fault.hasPrefix("sleep-") { values[Brightness.factor] = factor(false) }
         if fault == "live-tone" { values["ColorAdaptationEnabled"] = false }
         if fault.hasSuffix("-zero") {
             values["ColorAdaptationEnabled"] = false
@@ -174,6 +175,10 @@ enum Fixture {
     /// where another client could take control during the real wait.
     static func settle(_ microseconds: UInt32) {
         delays.append(microseconds)
+        if fault == "sleep-race-daylight", edit != nil, microseconds == 80_000 {
+            values["ColorAdaptationEnabled"] = true
+            edit = (values, writes)
+        }
         guard fault.hasPrefix("race-"), edit == nil, !nightOn else { return }
         switch (fault, microseconds) {
         case ("race-acquire", 100_000), ("race-acquire-target", 100_000),
@@ -252,6 +257,38 @@ enum Fixture {
 
     static func read(_ key: String) -> AnyObject? {
         editIfRequested()
+        if fault.hasPrefix("sleep-"), !activeTargets.isEmpty, !nightOn {
+            if FileManager.default.fileExists(atPath: home.appendingPathComponent("awake").path) {
+                if edit == nil {
+                    values[Brightness.factor] = factor(false, fade: 0)
+                    if fault == "sleep-edited-daylight" {
+                        values[Brightness.range] = Engine.span
+                        values[Brightness.factor] = factor(false)
+                    }
+                    edit = (values, writes)
+                }
+                if key == "ColorRamp" {
+                    if fault == "sleep-stuck-daylight" { return nil }
+                    if fault == "sleep-amber-daylight" {
+                        return ["ColorRampWhitePointTarget": [0.461, 0.413]] as NSDictionary
+                    }
+                    if fault == "sleep-race-daylight", restoreReads == 0 {
+                        restoreReads += 1
+                        return nil
+                    }
+                    if fault == "sleep-slow-daylight" {
+                        restoreReads += 1
+                        if restoreReads == 1 { return nil }
+                        if restoreReads == 2 { return ["ColorRampWhitePointTarget": [0.461, 0.413]] as NSDictionary }
+                    }
+                }
+            } else if key == "ColorRamp" {
+                if fault == "sleep-warm-daylight" {
+                    return ["ColorRampWhitePointTarget": [0.461, 0.413]] as NSDictionary
+                }
+                return nil
+            }
+        }
         if key == Brightness.factor, nightOn {
             switch fault {
             case "stuck-factor", "wake-stuck-factor":
