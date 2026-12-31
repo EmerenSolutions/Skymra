@@ -13,11 +13,11 @@ Use a build that includes `--mcp`. The public 1.0.3 download predates this featu
 }
 ```
 
-The client starts a child process on demand. It speaks newline-delimited JSON-RPC over standard input and output, accepts lines up to 64 KiB and exits on EOF. Discovery works with the menu closed. Each tool call uses a temporary local socket and a random notification token. Both processes check the peer's user and executable path. There is no network service or persistent listening socket. If you replace the app, restart both the menu and the client.
+The client starts a child process on demand. It speaks newline-delimited JSON-RPC over standard input and output, accepts lines up to 64 KiB and exits on EOF. Discovery works with the menu closed. Each tool call uses a temporary local socket and a random notification token addressed to the matching menu process. Both processes check the peer's user and executable path. There is no network service or persistent listening socket. If you replace the app, restart both the menu and the client.
 
 ## Tools
 
-- `skymra_status` takes `{}`. Returns automatic warmth, configured temperatures, confirmed menu target in kelvin, phase, local ISO 8601 sunrise and sunset, location availability and display state. Brightness is a read-only percentage when macOS supplies a normalized reading. Unavailable readings and missing solar events are null. Solar events and phase are null while disabled or awaiting permission. The target matches the last confirmed menu reading, rounded to 10 K and adjusted for fallback limits. It cannot measure the physical color of the screen.
+- `skymra_status` takes `{}`. Returns automatic warmth, configured temperatures, confirmed menu target in kelvin, phase, local ISO 8601 sunrise and sunset, location availability and display state. Brightness is a read-only percentage when macOS supplies a normalized reading. The stdio child waits up to 500 ms for brightness, Night Shift and True Tone. A stalled read returns null for those fields and leaves menu controls available. Missing solar events are null. Solar events and phase are null while disabled or awaiting permission. The target matches the last confirmed menu reading, rounded to 10 K and adjusted for fallback limits. It cannot measure the physical color of the screen.
 - `skymra_diagnostics` takes `{}`. Reports controller errors and warnings as flags, restoration, recovery file presence, conflicts, the macOS display check and login approval state.
 - `skymra_settings` takes one or more of `enabled` and `login` (booleans), `evening` (3000-5000 K) and `night` (1900-3000 K). Temperatures use 100 K steps. Unknown fields or invalid values reject the whole request before application.
 

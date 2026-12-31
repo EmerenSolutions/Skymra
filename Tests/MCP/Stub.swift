@@ -1,5 +1,22 @@
 import AppKit
 
+/// A slow read never returns during the fixture's lifetime. A second
+/// simultaneous read would fail, even if the first one already timed out.
+final class Brightness {
+    static let blocked = DispatchSemaphore(value: 0)
+    static let available = DispatchSemaphore(value: 1)
+    init() throws {
+        precondition(!Thread.isMainThread)
+        if CommandLine.arguments.contains("--blocked") {
+            precondition(Self.available.wait(timeout: .now()) == .success)
+            Self.blocked.wait()
+        }
+    }
+    func get(_ key: String) -> Any? { key == "Brightness" ? 0.42 : nil }
+    var nightOn: Bool? { false }
+    var toneOn: Bool? { true }
+}
+
 /// No display, location or preference adapters are linked into this fixture.
 @main @MainActor
 final class SkymraController: NSObject {
@@ -11,7 +28,15 @@ final class SkymraController: NSObject {
     }
 
     static func main() {
-        if CommandLine.arguments.contains("--mcp") { MCP.run(MenuBridge.call); return }
+        if CommandLine.arguments.contains("--mcp") {
+            MCP.run { name, args in
+                guard var reply = MenuBridge.call(name, args) else { return nil }
+                if name == MCP.status { StatusProbe.append(to: &reply) }
+                return reply
+            }
+            return
+        }
+        precondition(MenuBridge.notice(for: getpid()) != MenuBridge.notice(for: getpid() + 1))
         precondition(MCP.brightnessPercent(0.42) == 42 && MCP.brightnessPercent(0) == 0)
         precondition(
             MCP.brightnessPercent(false) == nil && MCP.brightnessPercent(1.2) == nil
@@ -23,7 +48,7 @@ final class SkymraController: NSObject {
         DispatchQueue.main.async {
             print("ready"); fflush(stdout)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { exit(1) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 35) { exit(1) }
         withExtendedLifetime(stub) { app.run() }
     }
 }

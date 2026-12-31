@@ -1,7 +1,7 @@
 import Foundation
 
 /// Newline-delimited JSON-RPC. The client owns the child and its pipes.
-/// No controller or display framework is initialized by this process.
+/// Only the menu app controls the display. Discovery requires no menu or sensors.
 enum MCP {
     typealias Object = [String: Any]
     static let status = "skymra_status"
@@ -99,7 +99,7 @@ enum MCP {
                     return error(-32602, "Invalid initialization")
                 }
                 initialized = true
-                let supported = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+                let supported = ["2025-11-25", "2025-06-18", "2024-11-05"]
                 return result([
                     "protocolVersion": supported.contains(version) ? version : supported[0],
                     "capabilities": ["tools": Object()],

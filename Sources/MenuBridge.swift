@@ -4,12 +4,16 @@ import AppKit
 /// rendezvous and sends only its random name through the notification center.
 /// Neither settings nor results go through the notification center.
 enum MenuBridge {
-    static let notice = Notification.Name("io.emeren.skymra.menuRequest.v1")
+    /// Other installed copies and offline fixtures must never race to
+    /// answer this request. Peer checks still authenticate the connection.
+    static func notice(for pid: pid_t) -> Notification.Name {
+        Notification.Name("io.emeren.skymra.menuRequest.v1.\(pid)")
+    }
 
     static func start(_ controller: SkymraController) {
         DistributedNotificationCenter.default().addObserver(
             controller, selector: #selector(SkymraController.request(_:)),
-            name: notice, object: nil, suspensionBehavior: .deliverImmediately)
+            name: notice(for: getpid()), object: nil, suspensionBehavior: .deliverImmediately)
     }
 
     private static func address(_ token: String) -> sockaddr_un? {
@@ -89,7 +93,7 @@ enum MenuBridge {
         }
         guard listen(fd, 1) == 0 else { return nil }
         DistributedNotificationCenter.default().postNotificationName(
-            notice, object: token, userInfo: nil, deliverImmediately: true)
+            notice(for: target.processIdentifier), object: token, userInfo: nil, deliverImmediately: true)
         var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         guard poll(&event, 1, 2500) == 1 else { return nil }
         let client = accept(fd, nil, nil)
@@ -114,10 +118,14 @@ enum MenuBridge {
             peer(fd), let request = receive(fd), let name = request["name"] as? String,
             let args = request["args"] as? MCP.Object
         else { close(fd); return }
-        DispatchQueue.main.async {
-            defer { close(fd) }
-            if let answer = handler(name, args) { _ = send(answer, fd) }
+        defer { close(fd) }
+        // Leave socket I/O on this worker. A request stranded in the
+        // menu queue past the client read timeout must not change settings.
+        let deadline = DispatchTime.now() + 2
+        let answer = DispatchQueue.main.sync {
+            DispatchTime.now() < deadline ? handler(name, args) : nil
         }
+        if let answer { _ = send(answer, fd) }
     }
 }
 

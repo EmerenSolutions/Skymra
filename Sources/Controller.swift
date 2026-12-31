@@ -308,11 +308,6 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             result["warning"] = !display.warning.isEmpty
             result["loginNeedsApproval"] = loginNeedsApproval
             result["loginRequestFailed"] = failedLoginRequest != nil
-            #if !LIFECYCLE_TEST
-                result["recoveryFilePresent"] = FileManager.default.fileExists(atPath: Engine.journal.path)
-                result["displayCheck"] = UpdateHealth().status
-                result["conflict"] = Engine.disputed
-            #endif
             return result
         }
         let clock = ISO8601DateFormatter()
@@ -332,14 +327,6 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         result["sunrise"] = (current?.sunrise).map(clock.string) as Any? ?? NSNull()
         result["sunset"] = (current?.sunset).map(clock.string) as Any? ?? NSNull()
         result["targetKelvin"] = model.enabled ? (model.kelvin as Any? ?? NSNull()) : NSNull()
-        result["brightnessPercent"] = NSNull()
-        #if !LIFECYCLE_TEST
-            if let cb = try? Brightness() {
-                result["brightnessPercent"] = MCP.brightnessPercent(cb.get("Brightness")) as Any? ?? NSNull()
-                result["nightShift"] = cb.nightOn as Any? ?? NSNull()
-                result["trueTone"] = cb.toneOn as Any? ?? NSNull()
-            }
-        #endif
         return result
     }
 
