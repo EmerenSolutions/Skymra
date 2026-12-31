@@ -46,6 +46,12 @@ final class SkymraController: NSObject {
             MenuBridge.serve()
             return
         }
+        var limit = MCP.RateLimit()
+        for _ in 0..<12 { precondition(limit.accept(write: false, now: 1)) }
+        precondition(!limit.accept(write: false, now: 1.99))
+        for _ in 0..<6 { precondition(limit.accept(write: true, now: 1.99)) }
+        precondition(!limit.accept(write: true, now: 2))
+        precondition(limit.accept(write: false, now: 2) && limit.accept(write: true, now: 3))
         precondition(MenuBridge.notice(for: getpid()) != MenuBridge.notice(for: getpid() + 1))
         precondition(MCP.brightnessPercent(0.42) == 42 && MCP.brightnessPercent(0) == 0)
         precondition(

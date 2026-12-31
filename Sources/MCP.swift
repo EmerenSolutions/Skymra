@@ -10,6 +10,29 @@ enum MCP {
     static let limits = ["evening": 3000...5000, "night": 1900...3000]
     static let names = [status, diagnostics, settings]
 
+    /// One budget in the menu process covers all clients. Reads and
+    /// writes have separate allowances. The menu controls do not use them.
+    struct RateLimit {
+        private var reads: [TimeInterval] = []
+        private var writes: [TimeInterval] = []
+
+        mutating func accept(write: Bool, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+            func take(_ times: inout [TimeInterval], limit: Int) -> Bool {
+                times.removeAll { now - $0 >= 1 }
+                guard times.count < limit else { return false }
+                times.append(now)
+                return true
+            }
+            return write ? take(&writes, limit: 6) : take(&reads, limit: 12)
+        }
+    }
+
+    enum Refusal: String {
+        case busy = "Too many requests. Wait one second and check status before retrying."
+
+        var reply: Object { ["refusal": rawValue] }
+    }
+
     static func encode(_ object: Object) -> Data? {
         try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes])
     }
@@ -116,13 +139,15 @@ enum MCP {
                 let args = (params["arguments"] ?? Object()) as? Object, MCP.valid(name, args)
             else { return error(-32602, "Unknown tool or invalid arguments") }
             let answer = call(name, args)
+            let refusal = (answer?["refusal"] as? String).flatMap(Refusal.init(rawValue:))
             let text = answer.flatMap(MCP.encode).map { String(decoding: $0, as: UTF8.self) }
             return result([
-                "isError": text == nil,
+                "isError": refusal != nil || text == nil,
                 "content": [
                     [
                         "type": "text",
-                        "text": text ?? "No reply. Open the matching Skymra menu app and check status before retrying.",
+                        "text": refusal?.rawValue ?? text
+                            ?? "No reply. Open the matching Skymra menu app and check status before retrying.",
                     ]
                 ],
             ])

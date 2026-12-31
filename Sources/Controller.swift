@@ -25,6 +25,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     private let schedule = ScheduleCoordinator()
     private let display: DisplayEngineClient
     private var shutdown = false
+    private var toolLimit = MCP.RateLimit()
 
     init(restoreTimeout: TimeInterval = 5) {
         display = DisplayEngineClient(timeout: restoreTimeout)
@@ -287,6 +288,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     /// request is not a display acknowledgement or login approval.
     func menuTool(_ name: String, _ args: MCP.Object) -> MCP.Object? {
         guard !shutdown, MCP.valid(name, args) else { return nil }
+        guard toolLimit.accept(write: name == MCP.settings) else { return MCP.Refusal.busy.reply }
         if name == MCP.settings {
             if let n = args["evening"] as? Int, model.evening != n { model.evening = n }
             if let n = args["night"] as? Int, model.night != n { model.night = n }

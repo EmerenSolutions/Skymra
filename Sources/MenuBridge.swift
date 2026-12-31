@@ -15,6 +15,7 @@ enum MenuBridge {
     static func serve() {
         MCP.run { name, args in
             guard var reply = MenuBridge.call(name, args) else { return nil }
+            if reply["refusal"] != nil { return reply }
             if name == MCP.status {
                 StatusProbe.append(to: &reply)
             } else if name == MCP.diagnostics {
@@ -46,13 +47,21 @@ enum MenuBridge {
 
     private static func openSocket() -> Int32 {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return -1 }
+        guard configure(fd) else { close(fd); return -1 }
+        return fd
+    }
+
+    private static func configure(_ fd: Int32) -> Bool {
+        guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else { return false }
         var limit = timeval(tv_sec: 2, tv_usec: 0)
         var yes: Int32 = 1
         for opt in [SO_RCVTIMEO, SO_SNDTIMEO] {
-            setsockopt(fd, SOL_SOCKET, opt, &limit, socklen_t(MemoryLayout<timeval>.size))
+            guard setsockopt(fd, SOL_SOCKET, opt, &limit, socklen_t(MemoryLayout<timeval>.size)) == 0 else {
+                return false
+            }
         }
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, 4)
-        return fd
+        return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)) == 0
     }
 
     /// A notification alone is never authority to change settings. Verify
@@ -115,11 +124,17 @@ enum MenuBridge {
         let client = accept(fd, nil, nil)
         guard client >= 0 else { return nil }
         defer { close(client) }
-        guard peer(client, expected: target.processIdentifier), send(["name": name, "args": args], client) else {
+        guard configure(client), peer(client, expected: target.processIdentifier),
+            send(["name": name, "args": args], client)
+        else {
             return nil
         }
         return receive(client)
     }
+
+    /// Bound concurrent rendezvous before scheduling a worker. No queue
+    /// survives a request and no timer is needed when MCP is idle.
+    static let slots = DispatchSemaphore(value: 4)
 
     static func respond(_ token: String, handler: @escaping @MainActor (String, MCP.Object) -> MCP.Object?) {
         guard token.utf8.count == 18, token.allSatisfy({ $0.isHexDigit || $0 == "-" }), var addr = address(token) else {
@@ -147,8 +162,11 @@ enum MenuBridge {
 
 extension SkymraController {
     @objc func request(_ notification: Notification) {
-        guard let token = notification.object as? String else { return }
+        guard let token = notification.object as? String, MenuBridge.slots.wait(timeout: .now()) == .success else {
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            defer { MenuBridge.slots.signal() }
             MenuBridge.respond(token) { [weak self] in self?.menuTool($0, $1) }
         }
     }
