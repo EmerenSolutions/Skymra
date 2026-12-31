@@ -54,6 +54,9 @@ struct PopoverTests {
             let offset = (65 * 672 + 84) * 4
             return data[offset..<offset + 3].reduce(0) { $0 + Int($1) }
         }
+        let morning = SkyLight(sun: true, progress: 0.35, elevation: 32, enabled: true)
+        let afternoon = SkyLight(sun: true, progress: 0.65, elevation: 32, enabled: true)
+        precondition(luminance(morning) != luminance(afternoon))
         let noonLight = luminance(day)
         let blueHour = luminance(sky(.evening, enabled: true))
         precondition(noonLight > blueHour && blueHour > luminance(night))

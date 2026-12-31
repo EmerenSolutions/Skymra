@@ -1,0 +1,26 @@
+# Skymra over MCP
+
+Use a build that includes `--mcp`. The public 1.0.3 download predates this feature. Open that same build as a menu app before calling tools. Configure a trusted MCP client with the absolute path to the executable inside the app. Replace YOUR_NAME or adjust the path for your installation.
+
+```json
+{
+  "mcpServers": {
+    "skymra": {
+      "command": "/Users/YOUR_NAME/Applications/Skymra.app/Contents/MacOS/Skymra",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+The client starts a child process on demand. It speaks newline-delimited JSON-RPC over standard input and output, accepts lines up to 64 KiB and exits on EOF. Discovery works with the menu closed. Each tool call uses a temporary local socket and a random notification token. Both processes check the peer's user and executable path. There is no network service or persistent listening socket. If you replace the app, restart both the menu and the client.
+
+## Tools
+
+- `skymra_status` takes `{}`. Returns automatic warmth, configured temperatures, requested kelvin, phase, local ISO 8601 sunrise and sunset, location availability and display state. Brightness is a read-only percentage when macOS supplies a normalized reading. Unavailable readings and missing solar events are null. Target kelvin describes a request. It cannot measure the physical color of the screen.
+- `skymra_diagnostics` takes `{}`. Reports controller warnings, restoration, recovery file presence, conflicts, the macOS display check and login approval state.
+- `skymra_settings` takes one or more of `enabled` and `login` (booleans), `evening` (3000-5000 K) and `night` (1900-3000 K). Temperatures use 100 K steps. Unknown fields or invalid values reject the whole request before application.
+
+For example, call `skymra_settings` with `{"evening":4100,"night":2200}` to adjust the schedule or `{"enabled":false}` to switch off and request restoration. These use the menu controller and its existing display safeguards. Responses contain the requested changes. Recheck status and diagnostics after a change or timeout. Restoration can take time and macOS can require approval for login or location.
+
+Only enable this integration for clients you trust to change persistent settings. Keep client confirmation enabled for writes. Tools omit coordinates and place names. Solar times and UTC offsets can still suggest a region. The client controls where it sends and stores tool results.

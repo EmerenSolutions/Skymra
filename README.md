@@ -98,6 +98,8 @@ SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" ./install.sh
 
 ## Development
 
+Source builds include an optional [MCP interface](Docs/MCP.md) for reading status and changing menu settings over stdio.
+
 For the exact source of the download, use [v1.0.3](https://github.com/EmerenSolutions/Skymra/tree/v1.0.3). The main branch may include changes for upcoming releases.
 
 See [Contributing](CONTRIBUTING.md) for setup and pull requests, [Performance](Docs/Performance.md) for measurements and [AGENTS.md](AGENTS.md) for engineering guidance.

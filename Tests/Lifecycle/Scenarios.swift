@@ -275,7 +275,7 @@ struct Scenarios {
             model.login && login.writes == 2 && model.actionTitle == "Open Login Items",
             "rejected unregister rolls back once")
         login.rejectChanges = false
-        model.login = false
+        _ = app.menuTool(MCP.settings, ["login": false])
         wait()
         expect(login.status == .notRegistered && login.writes == 3 && model.message.isEmpty, "login toggle unregisters")
         model.login = true
@@ -294,6 +294,17 @@ struct Scenarios {
         until { Fixture.commands.last == "1900.000" && model.kelvin == 1900 }
         expect(Fixture.commands == ["1900.000"] && model.kelvin == 1900, "night at equator")
         expect(model.sunrise != nil && model.sunset != nil && model.phase == .night, "night scene and local sun times")
+        let status = app.menuTool(MCP.status, [:])!
+        expect(
+            status["locationStatus"] as? String == "available" && status["targetKelvin"] as? Int == 1900
+                && status["sunrise"] is String && status["sunset"] is String, "menu tool exposes current schedule")
+        let json = String(decoding: MCP.encode(status)!, as: UTF8.self)
+        expect(
+            !json.contains("Test location") && !json.contains("latitude") && !json.contains("longitude"),
+            "no place data in MCP")
+        expect(
+            app.menuTool(MCP.settings, ["enabled": false, "night": 1950]) == nil && model.enabled,
+            "invalid MCP patch is atomic")
         expect(firstSky != nil, "open captures a fallback even without a fix")
         travel.fix(0)
         expect(model.sky == firstSky, "a late location does not redraw the open sky")
@@ -588,7 +599,7 @@ struct Scenarios {
             "a fresh helper resumes the fade only after Retry")
 
         Fixture.reply("DELAY")
-        model.enabled = false
+        expect(app.menuTool(MCP.settings, ["enabled": false]) != nil, "MCP disable requests restoration")
         until { Fixture.commands.last == "off" }
         wait()
         expect(
@@ -604,6 +615,14 @@ struct Scenarios {
         expect(
             !travel.running && !prefs.bool(forKey: "enabled") && Fixture.commands.last == "off",
             "off persists and restores")
+        let savedNight = model.night
+        let offCount = Fixture.commands.count
+        _ = app.menuTool(MCP.settings, ["night": savedNight == 2500 ? 2600 : 2500])
+        wait()
+        expect(
+            model.night != savedNight && !model.enabled && Fixture.commands.count == offCount
+                && app.menuTool(MCP.status, [:])?["locationStatus"] as? String == "off", "MCP adjustment stays off")
+        _ = app.menuTool(MCP.settings, ["night": savedNight])
         workspace(NSWorkspace.screensDidSleepNotification)
         workspace(NSWorkspace.screensDidWakeNotification)
         workspace(NSWorkspace.didWakeNotification)
@@ -816,10 +835,11 @@ struct Scenarios {
             "deliberate exit skips automatic recovery and deferred wake runs after READY")
 
         // Quit before the preferences debounce or next run-loop turn.
-        model.evening = 4100
-        model.night = 2200
-        model.enabled = false
+        expect(
+            app.menuTool(MCP.settings, ["evening": 4100, "night": 2200, "enabled": false]) != nil,
+            "MCP settings use the live controller")
         app.applicationWillTerminate(notice)
+        expect(app.menuTool(MCP.settings, ["enabled": true]) == nil, "no requests during shutdown")
         expect(
             prefs.integer(forKey: "evening") == 4100 && prefs.integer(forKey: "night") == 2200,
             "quit preserves the final temperatures")

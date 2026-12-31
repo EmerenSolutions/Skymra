@@ -115,6 +115,9 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         schedule.onChange = { [weak self] in self?.update() }
         display.onChange = { [weak self] in self?.update() }
         display.onFeedback = { [weak self] in self?.feedback() }
+        #if !LIFECYCLE_TEST
+            MenuBridge.start(self)
+        #endif
         display.start()
         if model.enabled {
             if first { NSApp.activate(ignoringOtherApps: true) }
@@ -278,6 +281,57 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         publish(\.kelvin, reading.map { Int(($0 / 10).rounded()) * 10 })
         let tip = "Skymra · " + (reading.map { "\(Int($0.rounded())) K" } ?? model.displayLabel)
         if item.button?.toolTip != tip { item.button?.toolTip = tip }
+    }
+
+    /// The same published values drive the menu controls. An accepted
+    /// request is not a display acknowledgement or login approval.
+    func menuTool(_ name: String, _ args: MCP.Object) -> MCP.Object? {
+        guard !shutdown, MCP.valid(name, args) else { return nil }
+        if name == MCP.settings {
+            if let n = args["evening"] as? Int, model.evening != n { model.evening = n }
+            if let n = args["night"] as? Int, model.night != n { model.night = n }
+            if let login = args["login"] as? Bool, model.login != login { model.login = login }
+            if let enabled = args["enabled"] as? Bool, model.enabled != enabled { model.enabled = enabled }
+            return ["requested": args]
+        }
+        refreshLoginStatus()
+        var result: MCP.Object = [
+            "enabled": model.enabled, "login": model.login,
+            "evening": model.evening, "night": model.night, "display": String(describing: display.restoration),
+        ]
+        if name == MCP.diagnostics {
+            result["controllerError"] = display.issue
+            result["warning"] = display.warning
+            result["loginNeedsApproval"] = loginNeedsApproval
+            result["loginRequestFailed"] = failedLoginRequest != nil
+            #if !LIFECYCLE_TEST
+                result["recoveryFilePresent"] = FileManager.default.fileExists(atPath: Engine.journal.path)
+                result["displayCheck"] = UpdateHealth().status
+                result["conflict"] = Engine.disputed
+            #endif
+            return result
+        }
+        let clock = ISO8601DateFormatter()
+        clock.timeZone = .current
+        result["locationStatus"] =
+            !model.enabled
+            ? "off"
+            : travel.needsPermission
+                ? "permissionRequired"
+                : travel.latitude == nil ? "unavailable" : travel.message.isEmpty ? "available" : "cached"
+        result["phase"] = travel.latitude == nil ? NSNull() as Any : model.phase.rawValue
+        result["sunrise"] = model.sunrise.map(clock.string) as Any? ?? NSNull()
+        result["sunset"] = model.sunset.map(clock.string) as Any? ?? NSNull()
+        result["targetKelvin"] = model.kelvin as Any? ?? NSNull()
+        result["brightnessPercent"] = NSNull()
+        #if !LIFECYCLE_TEST
+            if let cb = try? Brightness() {
+                result["brightnessPercent"] = MCP.brightnessPercent(cb.get("Brightness")) as Any? ?? NSNull()
+                result["nightShift"] = cb.nightOn as Any? ?? NSNull()
+                result["trueTone"] = cb.toneOn as Any? ?? NSNull()
+            }
+        #endif
+        return result
     }
 
     @objc private func toggle() {
