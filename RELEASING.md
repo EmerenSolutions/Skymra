@@ -4,6 +4,8 @@ Use a clean checkout of the reviewed commit on an Apple silicon Mac with full Xc
 
 ## 1. Check the release candidate
 
+For 1.2.0, complete the [updater review checklist](Docs/UpdateReview.md) before release.
+
 - Commit the intended `CFBundleShortVersionString` in `Info.plist`. Fetch tags and check GitHub Releases, including drafts. Stop if that version already exists. Create the tag only after verification.
 - Check GitHub Actions for the exact commit. For feature and major releases, record an independent AI review and resolution of findings. Review patches according to risk. See [AGENTS.md](AGENTS.md).
 - Set up linting once with `./Tools/quality.sh setup`. Run `python3 Tests/ReleaseTests.py` for offline packaging checks with simulated Apple services. Run `./Tools/test-packaging.sh` to build two disposable copies in parallel, verify the extracted app and confirm that a signed copy missing its location entitlement fails validation.
@@ -19,6 +21,8 @@ export SKYMRA_PUBLIC_KEY="APPROVED_BASE64_PUBLIC_KEY"
 ```
 
 Keep both variables set for all release steps. The updater build uses arm64 Sparkle without sandbox services and signs the two helpers and framework before the host. Only use disposable ad hoc builds for packaging tests. Library validation requires real same-team signatures for runtime testing.
+
+Run `./Tools/test-packaging.sh` again with those variables set to test the linked app, framework and Settings UI. This uses disposable counters and ad hoc identities, starts no updater and accesses no signing keys. The default CI run intentionally has neither variable set.
 
 Run from the repository root. Replace the three placeholders with local values. Both `prepare` and `submit` require a clean checkout and check for the release tag locally and on `origin`. If Git cannot confirm that the remote tag is unused, the command stops.
 
