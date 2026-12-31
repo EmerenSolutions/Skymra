@@ -51,7 +51,10 @@ struct AccessQuestion: View {
                 Text("Skymra helper PID " + String(request.peer.pid)).foregroundStyle(.secondary)
             }
             Text(
-                "The client can read display status and solar times, change warmth and login settings, open settings, retry display control and quit Skymra."
+                "The client can read display status, brightness, location availability and solar times. Solar times can suggest your region."
+            )
+            Text(
+                "It can change warmth and login settings, open settings, retry display control and quit Skymra."
             )
             if request.identity != nil {
                 Text(

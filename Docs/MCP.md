@@ -1,6 +1,6 @@
 # Skymra over MCP
 
-Use a build that includes `--mcp`. The public 1.0.3 download predates this feature. Open that same build as a menu app before calling tools. Configure a trusted MCP client with the absolute path to the executable inside the app. Replace YOUR_NAME or adjust the path for your installation.
+Skymra supports `--mcp` starting with version 1.1.0. Open that same build as a menu app before calling tools. Configure a trusted MCP client with the absolute path to the executable inside the app. Replace YOUR_NAME or adjust the path for your installation.
 
 ```json
 {

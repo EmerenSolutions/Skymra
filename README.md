@@ -14,7 +14,7 @@ For Apple silicon Macs with macOS 27.x. Signed with Developer ID and notarized b
 
 <img src="Docs/Preview.png" width="740" alt="Skymra showing an evening target of 3400 K and a night target of 1900 K in Stockholm">
 
-*Evening and night in the same menu, using example data. The landscape changes with the sun.*
+*Skymra 1.1.0 preview with example data. Each time you open the menu, the sky, reflections and text shadows follow the sun or moon. The scene stays still while the menu is open.*
 
 ## Before you install
 
@@ -98,7 +98,7 @@ SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" ./install.sh
 
 ## Development
 
-Source builds include an optional [MCP interface](Docs/MCP.md) for reading status and controlling Skymra over stdio. The first connection asks for permission. Review or revoke access in Settings.
+Starting with 1.1.0, an optional [MCP interface](Docs/MCP.md) lets an approved local client read status and control Skymra over stdio. Approve one connection or remember a verified launcher. Revoke connected clients under **Settings > MCP Access**. For saved permissions while disconnected, use the key beside **Settings**.
 
 For the exact source of the download, use [v1.0.3](https://github.com/EmerenSolutions/Skymra/tree/v1.0.3). The main branch may include changes for upcoming releases.
 
