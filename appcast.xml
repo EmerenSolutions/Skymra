@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Skymra</title><sparkle:bundleIdentifier>io.emeren.skymra</sparkle:bundleIdentifier><item><title>Skymra 1.2.0</title><sparkle:version>47</sparkle:version><sparkle:shortVersionString>1.2.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion><description sparkle:format="plain-text">Skymra can now check GitHub daily for stable updates. Open Settings to check manually, turn scheduled checks off or choose automatic installation.
+
+By default, Skymra downloads and verifies an update, then asks before installing. Choose Later to defer it. The first prompt also lets you opt in to automatic installation of future versions.
+
+Before restarting, Skymra confirms that your display settings have been restored and the display helper has exited. If it cannot confirm both, installation is deferred.
+
+If you use 1.1.0 or earlier, install 1.2.0 manually once to get the updater.</description><enclosure sparkle:edSignature="wFgZsV2AGP7g3buS0JIsZyKEDl+pBQ3CBvrV5LEf+Dss7utG3vksyd6ICjvwQEdI1HesEevlCtUyvUnhJwshBg==" length="1498634" type="application/octet-stream" url="https://github.com/EmerenSolutions/Skymra/releases/download/v1.2.0/Skymra-1.2.0-arm64.zip"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: DoXVPwR6Rz30uHAl9ekXAktBy2rGbv2UQ1WIItk0fyLYmfrpAw39lyjdhurT3CNQdNT3RuieD84IzjXmNj0oDw==
+length: 1618
+-->
