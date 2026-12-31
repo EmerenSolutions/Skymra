@@ -2,6 +2,21 @@
 
 Skymra runs two processes. The menu app calculates the schedule and the engine controls the display. Compare their combined cost during the same phase, with the same power source and display configuration. A steady daytime interval and a changing nighttime target have different workloads.
 
+## Skymra 1.2.1
+
+The verified [1.2.1 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.2.1) is 1,361,692 bytes compressed. The notarized app contains 2,569,178 bytes of regular files and occupied 2,686,976 bytes on disk after extraction on the test Mac. The smaller app icon accounts for the reduction.
+
+On 2026-12-31, matched development builds of `v1.2.0` and the 1.2.1 candidate ran with simulated display and location services on macOS 27.3.1. Each host checked a signed same-version loopback feed. These are medians of five 12-second windows across the menu controller and engine.
+
+| Phase | Version | CPU ms | Peak MiB | Interrupt wakeups | Bytes written |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Idle | 1.2.0 | 0.454 | 11.69 | 2 | 0 |
+| Idle | 1.2.1 | 0.428 | 11.80 | 2 | 0 |
+| Dawn fade | 1.2.0 | 2.707 | 12.17 | 3 | 0 |
+| Dawn fade | 1.2.1 | 2.517 | 12.02 | 3 | 0 |
+
+CPU ranges overlapped. Both fades progressed from 5070 K to 5160 K and restored the simulated display on exit. The background test excludes SwiftUI. In a separate offscreen test, opening Settings used 11.1 ms of CPU in 1.2.0 and 11.9 ms in 1.2.1 across three runs of 40 visits after warmup. These measurements cannot predict battery life or perceived latency.
+
 ## Skymra 1.2.0
 
 The verified [1.2.0 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.2.0) is 1,498,634 bytes compressed. The notarized app contains 2,704,995 bytes of regular files.
