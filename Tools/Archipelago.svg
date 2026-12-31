@@ -9,13 +9,6 @@
       <stop stop-color="var(--bay)"/>
       <stop offset="1" stop-color="var(--sea)"/>
     </linearGradient>
-    <linearGradient id="west" x2="1.15" y2=".40">
-      <stop stop-color="var(--zenith)" stop-opacity=".94"/>
-      <stop offset=".40" stop-color="var(--zenith)" stop-opacity=".70"/>
-      <stop offset=".72" stop-color="var(--zenith)" stop-opacity=".04"/>
-      <stop offset=".88" stop-color="var(--zenith)" stop-opacity=".04"/>
-      <stop offset="1" stop-color="var(--zenith)" stop-opacity=".28"/>
-    </linearGradient>
     <radialGradient id="halo">
       <stop stop-color="var(--light)" stop-opacity=".86"/>
       <stop offset=".34" stop-color="var(--light)" stop-opacity=".38"/>
@@ -25,7 +18,6 @@
   </defs>
 
   <path fill="url(#sky)" d="M0 0H336V124H0Z"/>
-  <path fill="url(#west)" d="M0 0H336V124H0Z"/>
   <g transform="translate(SKY_X SKY_Y)" fill="var(--light)">
     <circle r="SKY_RADIUS" fill="url(#halo)" opacity="SKY_GLOW"/>
     <circle opacity="SKY_SUN" r="SKY_DISK"/>

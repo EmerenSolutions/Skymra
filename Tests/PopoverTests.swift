@@ -6,7 +6,11 @@ import SwiftUI
 struct PopoverTests {
     // Draw through SwiftUI to cover color conversion and downsampling.
     @MainActor static func pixels(_ image: NSImage, scale: CGFloat) -> Data {
-        let renderer = ImageRenderer(content: Image(nsImage: image).resizable().frame(width: 336, height: 175))
+        pixels(Image(nsImage: image).resizable().frame(width: 336, height: 175), scale: scale)
+    }
+
+    @MainActor static func pixels(_ view: some View, scale: CGFloat) -> Data {
+        let renderer = ImageRenderer(content: view)
         renderer.scale = scale
         let raster = renderer.cgImage!
         let width = raster.width, height = raster.height
@@ -19,12 +23,43 @@ struct PopoverTests {
         return Data(bytes: context.data!, count: width * height * 4)
     }
 
-    /// Measure the brightest background behind each size of white text,
-    /// before SwiftUI draws the glyphs or their shadows.
+    /// Compare the actual labels and their shadows with the bare landscape.
+    /// A gradient across the left side would also darken the water.
+    @MainActor static func checkLabels(_ sky: SkyLight, scale: CGFloat) {
+        let model = PanelModel()
+        model.sky = sky
+        model.place = "Stockholm"
+        model.restoration = .idle
+        let view = SkymraPopover(model: model)
+        let scene = pixels(ArchipelagoScene(light: sky).image!, scale: scale)
+        precondition(pixels(view.heroBackground(contrast: .standard), scale: scale) == scene)
+        let normal = pixels(view.hero(contrast: .standard), scale: scale)
+        let accessible = pixels(view.hero(contrast: .increased), scale: scale)
+        let width = Int(336 * scale)
+        let water = Int(124 * scale) * width * 4
+        precondition(normal[water...] == scene[water...] && accessible[water...] == scene[water...])
+        for band in [17..<35, 38..<75] {
+            var bright = 0, dark = 0
+            for y in Int(CGFloat(band.lowerBound) * scale)..<Int(CGFloat(band.upperBound) * scale) {
+                for x in Int(17 * scale)..<Int(160 * scale) {
+                    let i = (y * width + x) * 4
+                    let bare = Int(scene[i]) + Int(scene[i + 1]) + Int(scene[i + 2])
+                    let drawn = Int(normal[i]) + Int(normal[i + 1]) + Int(normal[i + 2])
+                    if drawn > bare + 90 { bright += 1 }
+                    // Moonlight starts dark. Measure relative shadow depth across all channels.
+                    if drawn * 100 < bare * 95 { dark += 1 }
+                }
+            }
+            precondition(bright > 10 && dark > 10, "Missing label or shadow in \(band) at \(scale)x for \(sky)")
+        }
+    }
+
+    /// Increase Contrast must protect the full text area, including the
+    /// longest supported labels, before drawing any glyphs or shadows.
     @MainActor static func checkContrast(_ sky: SkyLight, scale: CGFloat) {
         let model = PanelModel()
         model.sky = sky
-        let renderer = ImageRenderer(content: SkymraPopover(model: model).heroBackground)
+        let renderer = ImageRenderer(content: SkymraPopover(model: model).heroBackground(contrast: .increased))
         renderer.scale = scale
         let bitmap = NSBitmapImageRep(cgImage: renderer.cgImage!)
         func linear(_ c: CGFloat) -> CGFloat {
@@ -73,12 +108,22 @@ struct PopoverTests {
         }
         for scale: CGFloat in [1, 2] {
             for hour in [5.5, 9.0, 9.5, 19.25] {
-                checkContrast(sample(0, 0, noon.addingTimeInterval((hour - 12) * 3600)), scale: scale)
+                let light = sample(0, 0, noon.addingTimeInterval((hour - 12) * 3600))
+                checkLabels(light, scale: scale)
+                checkContrast(light, scale: scale)
             }
         }
         let day = sample(0, 0, noon)
         let night = sample(0, 180, noon)
         precondition(day.sun && !night.sun && day.elevation > 85 && night.elevation < -85)
+        let center = CGPoint(x: 75, y: 57)
+        let sunrise = SkyLight(sun: true, progress: 0, elevation: -0.8333, enabled: true)
+        let low = SkyShadow(light: sunrise, center: center)
+        let high = SkyShadow(light: day, center: center)
+        let moon = SkyShadow(light: night, center: center)
+        precondition(low.offset.height < 0 && high.offset.height > 0)
+        precondition(low.offset.width < high.offset.width && high.offset.width < 0)
+        precondition(low.radius > high.radius && moon.opacity < high.opacity)
         precondition(abs(day.progress - 0.5) < 0.05)
         precondition(sample(nil, nil, noon) == sample(nil, nil, noon.addingTimeInterval(43200)))
         for lat in [-90.0, 90] {

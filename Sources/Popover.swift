@@ -62,6 +62,31 @@ final class PanelModel: ObservableObject {
         return String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0)
     }
 
+    /// Use the same 336 x 175 coordinate space as the artwork. Stable row
+    /// centers keep a changing temperature or a longer place name from
+    /// moving the shadows while the menu is open.
+    struct SkyShadow: ViewModifier {
+        let offset: CGSize
+        let radius: Double
+        let opacity: Double
+
+        init(light: SkyLight?, center: CGPoint) {
+            let sun = light?.sun ?? true
+            let low = 1 - (light?.height ?? 1)
+            let dx = center.x - (light?.x ?? 232)
+            let dy = center.y - (light?.y ?? 28)
+            let distance = max(1, hypot(dx, dy))
+            let reach = (0.77 + 1.75 * low) * (sun ? 1 : 0.5)
+            offset = CGSize(width: reach * dx / distance, height: reach * dy / distance)
+            radius = 1.25 + low
+            opacity = sun ? 0.54 : 0.26
+        }
+
+        func body(content: Content) -> some View {
+            content.shadow(color: .black.opacity(opacity), radius: radius, x: offset.width, y: offset.height)
+        }
+    }
+
     @MainActor
     struct SkymraPopover: View {
         @ObservedObject var model: PanelModel
@@ -78,8 +103,7 @@ final class PanelModel: ObservableObject {
                         Text("K")
                             .font(.system(size: 21))
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Target \(digits) kelvin")
+                    .accessibilityRepresentation { Text("Target \(digits) kelvin") }
                 } else {
                     Text(model.displayLabel).lineLimit(1).minimumScaleFactor(0.7)
                         .frame(maxWidth: 166, alignment: .leading)
@@ -93,7 +117,7 @@ final class PanelModel: ObservableObject {
                 if model.settingsVisible {
                     settings
                 } else {
-                    hero
+                    hero(contrast: contrast)
                     overview
                 }
             }
@@ -103,28 +127,27 @@ final class PanelModel: ObservableObject {
             .background(Color(nsColor: .windowBackgroundColor))
         }
 
-        /// Cover the full text column, including the end of long status
-        /// labels over a bright cloud. Fade the shading before the cabin.
-        var heroBackground: some View {
+        /// Only Increase Contrast needs extra backing behind the labels.
+        /// Keep it within eight points of the text column so the water stays clear.
+        func heroBackground(contrast: ColorSchemeContrast) -> some View {
             Group {
                 if let sky = model.sky { ArchipelagoScene(light: sky).equatable() } else { Color.clear }
             }
             .frame(width: 336, height: 175)
             .clipped()
             .accessibilityHidden(true)
-            .overlay {
-                let opacity = contrast == .increased ? 0.68 : 0.40
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(opacity), location: 0),
-                        .init(color: .black.opacity(opacity * 0.93), location: 0.54),
-                        .init(color: .clear, location: 0.69),
-                    ], startPoint: .leading, endPoint: .trailing)
+            .overlay(alignment: .topLeading) {
+                if contrast == .increased {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(.black.opacity(0.62))
+                        .frame(width: 182, height: 78)
+                        .padding(9)
+                }
             }
         }
 
-        private var hero: some View {
-            heroBackground
+        func hero(contrast: ColorSchemeContrast) -> some View {
+            heroBackground(contrast: contrast)
                 .overlay(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
@@ -142,10 +165,10 @@ final class PanelModel: ObservableObject {
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
                         .frame(maxWidth: 166, alignment: .leading)
-                        reading
+                        .modifier(SkyShadow(light: model.sky, center: CGPoint(x: 86, y: 25)))
+                        reading.modifier(SkyShadow(light: model.sky, center: CGPoint(x: 75, y: 57)))
                     }
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
                     .padding(.leading, 17)
                     .padding(.top, 17)
                 }
