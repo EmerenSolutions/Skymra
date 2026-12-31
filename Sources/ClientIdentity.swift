@@ -10,6 +10,13 @@ struct ClientIdentity: Codable, Equatable {
     let name: String
     var key: String { team + ":" + identifier }
 
+    /// Standalone tools have no app bundle. Recognize only the exact
+    /// signing pair of OpenAI's dedicated Codex executable. The process
+    /// signature and distribution category are verified before use.
+    static func standaloneName(team: String, id: String) -> String? {
+        team == "2DC432GLL2" && id == "codex" ? "Codex CLI (OpenAI)" : nil
+    }
+
     /// Only a top-level application's own executable can represent the app.
     /// Never infer identity from an enclosing bundle or a script's arguments.
     static func primaryApp(_ url: URL, id: String, plist: [String: Any]) -> Bool {
@@ -99,9 +106,6 @@ struct MenuPeer {
             let code = Self.verifiedCode(audit), let info = Self.signingInfo(code),
             let team = info[kSecCodeInfoTeamIdentifier] as? String, !team.isEmpty,
             let id = info[kSecCodeInfoIdentifier] as? String, !id.isEmpty,
-            let plist = info[kSecCodeInfoPList] as? [String: Any],
-            let url = info[kSecCodeInfoMainExecutable] as? URL,
-            ClientIdentity.primaryApp(url, id: id, plist: plist),
             let requirement = try? ProcessCodeRequirement.allOf(requirement: {
                 TeamIdentifier(team)
                 SigningIdentifier(id)
@@ -111,6 +115,13 @@ struct MenuPeer {
         let check = SecCodeCheckValidityWithProcessRequirement(code: code, flags: [], requirement: requirement)
         guard check.signatureIsValid, check.requirementMatched, self.parent() == parent,
             Self.auditToken(parent) == audit, Self.verifiedCode(token) != nil
+        else { return nil }
+        if let name = ClientIdentity.standaloneName(team: team, id: id) {
+            return ClientIdentity(team: team, identifier: id, name: name)
+        }
+        guard let plist = info[kSecCodeInfoPList] as? [String: Any],
+            let url = info[kSecCodeInfoMainExecutable] as? URL,
+            ClientIdentity.primaryApp(url, id: id, plist: plist)
         else { return nil }
         return ClientIdentity(team: team, identifier: id, name: url.lastPathComponent)
     }

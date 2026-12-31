@@ -25,7 +25,9 @@ After initialization, the menu asks whether to allow the connection. If the menu
 
 In Skymra, open **Settings > MCP Access** to review and revoke individual grants. Revocation applies to new requests from connected clients immediately. Previously committed settings stay in effect. MCP cannot grant or revoke permission.
 
-Skymra verifies the direct launcher using macOS code signing, independently of the name a client sends over MCP. Persistent approval requires a top-level Mac App Store or Developer ID app with a verifiable main executable. Shells, scripts, nested helpers and unverified launchers get temporary access only. A client that uses a command-line helper may therefore prompt again on each connection.
+Skymra verifies the direct launcher using macOS code signing, independently of the name a client sends over MCP. Persistent approval requires a top-level Mac App Store or Developer ID app with a verifiable main executable, or the signed OpenAI Codex CLI (signing identifier `codex`, team `2DC432GLL2`). Skymra checks the direct launcher's running signature. Other command-line helpers, shells, scripts and unverifiable launchers get temporary access only.
+
+For Codex CLI, Always Allow applies to every session using that verified executable identity under your macOS account, including sessions started by other software. It is independent of the project, conversation and Codex login. Use Allow Once for a single test.
 
 Always Allow trusts the whole signed launching app. Skymra cannot identify individual extensions, models, conversations or other software that app serves. Use Allow Once if you do not want to trust all connections from that launcher. Only approve prompts you expect.
 

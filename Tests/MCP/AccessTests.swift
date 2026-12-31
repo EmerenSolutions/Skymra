@@ -8,6 +8,9 @@ func checkAccessPolicy() {
     let update = ClientIdentity(team: app.team, identifier: app.identifier, name: "Example 2")
     let other = ClientIdentity(team: "OTHER", identifier: app.identifier, name: "Example")
     let separate = ClientIdentity(team: app.team, identifier: "example.Other", name: "Example")
+    precondition(ClientIdentity.standaloneName(team: "2DC432GLL2", id: "codex") == "Codex CLI (OpenAI)")
+    precondition(ClientIdentity.standaloneName(team: "OTHER", id: "codex") == nil)
+    precondition(ClientIdentity.standaloneName(team: "2DC432GLL2", id: "other") == nil)
     let main = URL(fileURLWithPath: "/Applications/Example.app/Contents/MacOS/Example")
     let nested = URL(fileURLWithPath: "/Applications/Other.app/Contents/Frameworks/Example.app/Contents/MacOS/Example")
     let plist = ["CFBundlePackageType": "APPL", "CFBundleIdentifier": app.identifier, "CFBundleExecutable": "Example"]

@@ -55,7 +55,7 @@ struct AccessQuestion: View {
             )
             if request.identity != nil {
                 Text(
-                    "Always Allow trusts all connections launched by this signed app, including its extensions. Revoke access in Skymra Settings."
+                    "Always Allow covers all sessions of this signed launcher, including its extensions. Revoke access in Skymra Settings."
                 )
                 .font(.callout).foregroundStyle(.secondary)
             }
