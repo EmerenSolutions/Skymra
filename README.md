@@ -108,7 +108,7 @@ Run `./build.sh` to build without installing. It prints the app path under your 
 
 Run `./test.sh` in a macOS desktop session with Python 3.8 or newer. Tests cover solar cycles, simulated travel and sleep, controller failures, the menu artwork and [display compatibility](Tests/Compatibility/README.md). They use simulated display services and leave the real display alone.
 
-To check artwork after a macOS update, set `SKYMRA_REFERENCE_ART` to the `Contents/Resources` folder of the published 0.4.0 app when running `./test.sh`. This compares all eight scenes with the original PNGs at 1x and 2x. The build also verifies every icon size after compression with Xcode's `pngcrush`.
+The artwork tests check contrast at 1x and 2x, lighting, reflections and static menu snapshots. To inspect the individual sun and moon positions, run `SKYMRA_PREVIEW=/path/to/existing/folder ./test.sh`. The tests write ten PNGs to that folder. The build also verifies every icon size after compression with Xcode's `pngcrush`.
 
 ## License
 

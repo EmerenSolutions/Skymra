@@ -32,26 +32,30 @@ extension SkyLight {
     /// evening are selected on opposite sides of each solar crossing.
     func artwork(_ archive: [String: String]) -> Data? {
         guard var svg = archive["drawing"], let fields = archive["keys"] else { return nil }
-        func ramp(_ low: Double, _ high: Double) -> Double {
-            let t = min(1, max(0, (elevation - low) / (high - low)))
+        func ramp(_ low: Double, _ high: Double, at value: Double) -> Double {
+            let t = min(1, max(0, (value - low) / (high - low)))
             return t * t * (3 - 2 * t)
         }
+        func ramp(_ low: Double, _ high: Double) -> Double { ramp(low, high, at: elevation) }
         let blue = ramp(-14, -6)
         let amber = ramp(-6, 1)
         let day = ramp(0, 26)
         let darkness = 1 - ramp(-10, -1)
-        let evening = sun ? progress > 0.5 : progress < 0.5
+        // At high latitudes twilight can persist across solar noon or
+        // midnight. Blend both sides instead of switching palettes at once.
+        let evening = ramp(0.35, 0.65, at: sun ? progress : 1 - progress)
         let window = 1 - ramp(-5, 7)
         let moon = sun ? 0 : height * darkness
         let keys = fields.split(separator: " ").map(String.init)
-        let palettes = ["Night", "Blue", evening ? "Evening" : "Dawn", "Daylight"].map {
+        let palettes = ["Night", "Blue", "Dawn", "Evening", "Daylight"].map {
             archive[$0]?.split(separator: " ").compactMap { Int($0, radix: 16).map(Ink.init) } ?? []
         }
         guard palettes.allSatisfy({ $0.count == keys.count }) else { return nil }
         var colors = [String: Ink]()
         for (i, key) in keys.enumerated() {
+            let twilight = palettes[2][i].blend(palettes[3][i], evening)
             colors[key] = palettes[0][i].blend(palettes[1][i], blue)
-                .blend(palettes[2][i], amber).blend(palettes[3][i], day)
+                .blend(twilight, amber).blend(palettes[4][i], day)
         }
         let low = 1 - height
         let glow = sun ? Ink(0xffbb62).blend(Ink(0xfff9df), ramp(-2, 18)) : Ink(0xffd5aa).blend(Ink(0xe5f0ff), darkness)
@@ -84,8 +88,8 @@ extension SkyLight {
             svg = svg.replacingOccurrences(of: "var(--\(key))", with: ink.hex(enabled))
         }
         let values: [String: Double] = [
-            "var(--Dawn)": evening ? 0 : blue * (1 - day),
-            "var(--Evening)": evening ? blue * (1 - day) : 0,
+            "var(--Dawn)": (1 - evening) * blue * (1 - day),
+            "var(--Evening)": evening * blue * (1 - day),
             "var(--Daylight)": day, "var(--Night)": darkness,
             "SKY_X": x, "SKY_Y": y, "SKY_SUN": sun ? 1 : 0, "SKY_MOON": sun ? 0 : 1,
             "SKY_RADIUS": sun ? 45 + 49 * low : 31 + 15 * low,

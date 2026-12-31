@@ -4,8 +4,7 @@ import SwiftUI
 // Render offscreen without the app delegate, user defaults, location or display helper.
 @main
 struct PopoverTests {
-    // Optional pixel comparison against the original Retina PNGs. Draw both
-    // through SwiftUI so color conversion and downsampling are covered too.
+    // Draw through SwiftUI to cover color conversion and downsampling.
     @MainActor static func pixels(_ image: NSImage, scale: CGFloat) -> Data {
         let renderer = ImageRenderer(content: Image(nsImage: image).resizable().frame(width: 336, height: 175))
         renderer.scale = scale
@@ -20,6 +19,48 @@ struct PopoverTests {
         return Data(bytes: context.data!, count: width * height * 4)
     }
 
+    /// Measure the brightest background behind each size of white text,
+    /// before SwiftUI draws the glyphs or their shadows.
+    @MainActor static func checkContrast(_ sky: SkyLight, scale: CGFloat) {
+        let model = PanelModel()
+        model.sky = sky
+        let renderer = ImageRenderer(content: SkymraPopover(model: model).heroBackground)
+        renderer.scale = scale
+        let bitmap = NSBitmapImageRep(cgImage: renderer.cgImage!)
+        func linear(_ c: CGFloat) -> CGFloat {
+            c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        for y in Int(17 * scale)..<Int(75 * scale) {
+            let minimum: CGFloat = y < Int(35 * scale) ? 4.5 : 3
+            for x in Int(17 * scale)..<Int(183 * scale) {
+                let c = bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                let value =
+                    0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent)
+                    + 0.0722 * linear(c.blueComponent)
+                precondition(1.05 / (value + 0.05) >= minimum, "Low contrast at \(x), \(y) for \(sky)")
+            }
+        }
+    }
+
+    /// Isolate the reflection from changes in water color. Its center
+    /// must follow the light even when the light is close to the horizon.
+    @MainActor static func checkReflection(_ sky: SkyLight, archive: [String: String]) {
+        var unlit = archive
+        unlit["drawing"] = archive["drawing"]!.replacingOccurrences(of: "SKY_SHINE", with: "0")
+        func render(_ fields: [String: String]) -> Data {
+            pixels(NSImage(data: sky.artwork(fields)!)!, scale: 2)
+        }
+        let normal = render(archive)
+        let dark = render(unlit)
+        var weight = 0, moment = 0
+        for pixel in (248 * 672)..<(350 * 672) {
+            let delta = abs(Int(normal[pixel * 4]) - Int(dark[pixel * 4]))
+            weight += delta
+            moment += delta * (pixel % 672)
+        }
+        precondition(weight > 0 && abs(Double(moment) / Double(weight) / 2 - sky.x) < 4, "Misaligned reflection")
+    }
+
     @MainActor static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         for enabled in [true, false] {
@@ -29,6 +70,11 @@ struct PopoverTests {
         let noon = ISO8601DateFormatter().date(from: "2026-03-20T12:00:00Z")!
         func sample(_ lat: Double?, _ lon: Double?, _ time: Date) -> SkyLight {
             Solar.sky(at: time, latitude: lat, longitude: lon, enabled: true)
+        }
+        for scale: CGFloat in [1, 2] {
+            for hour in [5.5, 9.0, 9.5, 19.25] {
+                checkContrast(sample(0, 0, noon.addingTimeInterval((hour - 12) * 3600)), scale: scale)
+            }
         }
         let day = sample(0, 0, noon)
         let night = sample(0, 180, noon)
@@ -61,10 +107,18 @@ struct PopoverTests {
         let blueHour = luminance(sky(.evening, enabled: true))
         precondition(noonLight > blueHour && blueHour > luminance(night))
         precondition(luminance(night) > luminance(SkyLight(sun: false, progress: 0.01, elevation: -30, enabled: true)))
+        let url = Bundle.main.url(forResource: "Scenes", withExtension: "lzma")!
+        let data = try NSData(contentsOf: url).decompressed(using: .lzma)
+        let archive = try PropertyListDecoder().decode([String: String].self, from: data as Data)
         for sun in [true, false] {
+            func midpoint(_ progress: Double) -> Int {
+                luminance(SkyLight(sun: sun, progress: progress, elevation: sun ? 7 : -3, enabled: true))
+            }
+            precondition(abs(midpoint(0.4999) - midpoint(0.5001)) < 6, "Twilight palette changed abruptly")
             var frames = [Data]()
             for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let light = SkyLight(sun: sun, progress: t, elevation: sun ? 60 * sin(.pi * t) : -25, enabled: true)
+                checkReflection(light, archive: archive)
                 let frame = ArchipelagoScene(light: light).image!
                 if t == 0.5 { precondition(light.y == 28) }
                 if t == 1 { precondition(light.y + 11 < 92) }
@@ -128,13 +182,6 @@ struct PopoverTests {
                 precondition(image.size == NSSize(width: 672, height: 350))
                 let retina = pixels(image, scale: 2)
                 precondition(distinct.insert(retina).inserted, "Duplicate artwork for " + name)
-                if let path = ProcessInfo.processInfo.environment["SKYMRA_REFERENCE_ART"] {
-                    let url = URL(fileURLWithPath: path).appendingPathComponent(name + ".png")
-                    guard let reference = NSImage(contentsOf: url) else { fatalError("Missing " + url.path) }
-                    precondition(retina == pixels(reference, scale: 2), "Retina pixels changed for " + name)
-                    precondition(
-                        pixels(image, scale: 1) == pixels(reference, scale: 1), "1x pixels changed for " + name)
-                }
                 let view = NSHostingView(rootView: SkymraPopover(model: model))
                 let size = view.fittingSize
                 precondition(size.width == 336 && (260...330).contains(size.height))

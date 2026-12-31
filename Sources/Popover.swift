@@ -79,7 +79,7 @@ final class PanelModel: ObservableObject {
                     .accessibilityLabel("Target \(digits) kelvin")
                 } else {
                     Text(model.displayLabel).lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth: 182, alignment: .leading)
+                        .frame(maxWidth: 166, alignment: .leading)
                 }
             }
             .font(.system(size: 37, weight: .regular))
@@ -100,7 +100,9 @@ final class PanelModel: ObservableObject {
             .background(Color(nsColor: .windowBackgroundColor))
         }
 
-        private var hero: some View {
+        /// Cover the full text column, including the end of long status
+        /// labels over a bright cloud. Fade the shading before the cabin.
+        var heroBackground: some View {
             Group {
                 if let sky = model.sky { ArchipelagoScene(light: sky).equatable() } else { Color.clear }
             }
@@ -108,34 +110,42 @@ final class PanelModel: ObservableObject {
             .clipped()
             .accessibilityHidden(true)
             .overlay {
+                let opacity = contrast == .increased ? 0.68 : 0.40
                 LinearGradient(
-                    colors: [.black.opacity(contrast == .increased ? 0.68 : 0.38), .clear],
-                    startPoint: .leading, endPoint: UnitPoint(x: 0.67, y: 0.5))
+                    stops: [
+                        .init(color: .black.opacity(opacity), location: 0),
+                        .init(color: .black.opacity(opacity * 0.93), location: 0.54),
+                        .init(color: .clear, location: 0.69),
+                    ], startPoint: .leading, endPoint: .trailing)
             }
-            .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "location.fill")
-                            .font(.system(size: 11))
-                            .accessibilityHidden(true)
-                        Text(model.place)
-                            .help(model.place)
-                        if model.enabled && (!model.next.isEmpty || model.kelvin != nil) {
-                            Text("·").accessibilityHidden(true)
-                            Text(model.phase.rawValue)
-                                .fixedSize()
+        }
+
+        private var hero: some View {
+            heroBackground
+                .overlay(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 11))
+                                .accessibilityHidden(true)
+                            Text(model.place)
+                                .help(model.place)
+                            if model.enabled && (!model.next.isEmpty || model.kelvin != nil) {
+                                Text("·").accessibilityHidden(true)
+                                Text(model.phase.rawValue)
+                                    .fixedSize()
+                            }
                         }
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: 166, alignment: .leading)
+                        reading
                     }
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                    .frame(maxWidth: 182, alignment: .leading)
-                    reading
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
+                    .padding(.leading, 17)
+                    .padding(.top, 17)
                 }
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
-                .padding(.leading, 17)
-                .padding(.top, 17)
-            }
         }
 
         private var overview: some View {
