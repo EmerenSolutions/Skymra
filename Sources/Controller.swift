@@ -312,14 +312,10 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         }
         let clock = ISO8601DateFormatter()
         clock.timeZone = .current
-        result["locationStatus"] =
-            !model.enabled
-            ? "off"
-            : travel.needsPermission
-                ? "permissionRequired"
-                : travel.latitude == nil ? "unavailable" : travel.message.isEmpty ? "available" : "cached"
+        let location = model.enabled ? travel.status : .off
+        result["locationStatus"] = location.rawValue
         let current =
-            model.enabled && !travel.needsPermission
+            location.permitsSolarTimes
             ? schedule.current(
                 latitude: travel.latitude, longitude: travel.longitude, evening: model.evening, night: model.night)
             : nil

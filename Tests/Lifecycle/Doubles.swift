@@ -43,6 +43,11 @@ final class Travel {
     var longitude: Double?
     var place = "Test location"
     var needsPermission = false
+    var status: LocationStatus {
+        if !running { return .off }
+        if needsPermission { return .permissionRequired }
+        return latitude == nil ? .unavailable : .available
+    }
     var message = ""
     var running = false
     var refreshes = 0

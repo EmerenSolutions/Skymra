@@ -21,6 +21,23 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
     private var pending = false
     private var lastRequest = Date.distantPast
     private var lastFix = Date.distantPast
+    private var hasCurrentFix = false
+
+    /// A retained fix stays cached across Off until this session confirms
+    /// it. Authorization can change before the delegate callback arrives.
+    var status: LocationStatus {
+        guard running else { return .off }
+        switch manager.authorizationStatus {
+        case .notDetermined: return .permissionPending
+        case .denied: return .permissionRequired
+        case .restricted: return .restricted
+        case .authorizedAlways:
+            guard latitude != nil, longitude != nil else { return .unavailable }
+            return hasCurrentFix ? .available : .cached
+        @unknown default: return .unavailable
+        }
+    }
+
     private var city: String?
     private var network: NWPathMonitor?
     private var retry: Task<Void, Never>?
@@ -55,6 +72,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     func stop() {
         running = false
+        hasCurrentFix = false
         requestedPermission = false
         lastRequest = .distantPast
         network?.cancel()
@@ -147,6 +165,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
         latitude = nil
         longitude = nil
         city = nil
+        hasCurrentFix = false
         lastFix = .distantPast
         lastRequest = .distantPast
         if UserDefaults.standard.object(forKey: cacheKey) != nil {
@@ -171,6 +190,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func unavailable() {
+        hasCurrentFix = false
         pending = false
         if latitude == nil {
             place = "Waiting for location"
@@ -229,6 +249,7 @@ final class Travel: NSObject, @preconcurrency CLLocationManagerDelegate {
         }
         let (lat, lon) = (fix.lat, fix.lon)
         if lat != latitude || lon != longitude { city = nil }
+        hasCurrentFix = true
         lastFix = fix.timestamp
         latitude = lat
         longitude = lon
