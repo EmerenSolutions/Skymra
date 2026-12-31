@@ -12,6 +12,13 @@ Requires Apple silicon and macOS 27.x. Signed with Developer ID and notarized by
 
 <img src="Docs/Preview.png" width="740" alt="Skymra showing an evening target of 3400 K and a night target of 1900 K in Stockholm">
 
+<details>
+<summary>Settings in light and dark mode</summary>
+
+<img src="Docs/Settings.png" width="740" alt="Skymra Settings in light and dark mode, with evening and night temperature sliders, login and update switches, and the installed version">
+
+</details>
+
 ## Install Skymra
 
 1. Quit other display color apps. In **System Settings > Displays > Night Shift**, set the schedule to **Off** and turn off any manual override.
