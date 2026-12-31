@@ -21,8 +21,8 @@ The display engine must acknowledge a fresh Off request and exit successfully be
 - Both packaging configurations passed. The optional test covers the linked framework, arm64 binaries, cancellation choice, single resume and Settings layout. The release suite uses simulated Apple services. Sparkle's `sign_update` also signed and verified a disposable archive and generated XML with an ephemeral test key.
 - `./Tools/quality.sh`, `./test.sh` (163 controller checks and 679 compatibility cases) and `python3 Tests/ReleaseTests.py` (15 tests) passed. MCP tests emitted sandbox extension warnings for disposable fixtures and passed their assertions.
 
-## Open release gates
+## Release verification
 
-- Provision and back up the dedicated Keychain key. Confirm the protected feed location and pinned public key. Validate real Apple signing, entitlements, timestamp, notarization, stapling and Gatekeeper acceptance.
-- Exercise the full signed upgrade, competing quit after authorization, interruption during replacement and relaunch in both Applications folders. Confirm display recovery on hardware, saved Off and warmth settings, login registration and MCP grants.
-- Check the full dialog and Settings with keyboard and VoiceOver, including both appearances and increased contrast. Record actual signed size and live menu plus helper costs. Review the final build before any publication.
+- [PR 18](https://github.com/EmerenSolutions/Skymra/pull/18) records the final independent review and CI results. Hardened Apple Development fixtures completed Sparkle replacement and relaunch with simulated display services. A competing quit left the old fixture intact. Modified feeds, a feed for another bundle and a modified second ZIP were rejected.
+- Offscreen keyboard events selected Later with Escape and Install and Restart with Return in light, dark and both high-contrast appearances. Spoken VoiceOver output, both Applications folders, live display recovery, login and MCP continuity, and interruption during file replacement were not verified for build 47.
+- The owner confirmed signing key backup. The public [1.2.0 release](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.2.0) matched the approved ZIP and checksum byte for byte. The extracted app passed Developer ID, notarization, stapling and Gatekeeper checks. Both the [signed feed](https://raw.githubusercontent.com/EmerenSolutions/Skymra/updates/appcast.xml) and its ZIP signature were verified after publication.

@@ -2,7 +2,11 @@
 
 Skymra runs two processes. The menu app calculates the schedule and the engine controls the display. Compare their combined cost during the same phase, with the same power source and display configuration. A steady daytime interval and a changing nighttime target have different workloads.
 
-## Skymra 1.2.0 development comparison
+## Skymra 1.2.0
+
+The verified [1.2.0 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.2.0) is 1,498,634 bytes compressed. The notarized app contains 2,704,995 bytes of regular files.
+
+### Development comparison
 
 On 2026-12-31, `v1.1.0` and `dec816b` ran side by side with the same simulated location, display and AppKit startup on macOS 27.3.1. Both used Swift `-Osize` with whole-module optimization and disposable ad hoc hosts. Each updater host made one request to a signed same-version loopback feed. These are medians of five 12-second windows after startup, counting the menu and engine together.
 
