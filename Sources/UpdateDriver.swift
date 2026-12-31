@@ -23,6 +23,14 @@
 
     struct UpdateSettings: View {
         @ObservedObject var driver: UpdateDriver
+
+        static func versionLabel(_ info: [String: Any]) -> String {
+            guard let version = info["CFBundleShortVersionString"] as? String,
+                let build = info["CFBundleVersion"] as? String
+            else { return "Development build" }
+            return "Version \(version) (\(build))"
+        }
+
         var body: some View {
             SettingsSwitch(title: "Check for updates automatically", isOn: $driver.checks)
             SettingsSwitch(title: "Install updates automatically", isOn: $driver.automatic)
@@ -30,7 +38,11 @@
             VStack(alignment: .leading, spacing: 8) {
                 Button("Check for Updates…") { driver.check() }
                     .disabled(driver.busy)
-                Text(driver.status).font(.caption).foregroundStyle(.secondary)
+                Text(Self.versionLabel(Bundle.main.infoDictionary ?? [:]))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let status = driver.status {
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                }
             }
             .padding(.vertical, 6)
         }
@@ -48,7 +60,7 @@
         private var download: Task<Void, Never>?
         private var handoff = UpdateHandoff()
         private var manual = false
-        @Published var status = "Update checks contact GitHub."
+        @Published private(set) var status: String?
         @Published var busy = false
         @Published var automatic = false {
             didSet { if automatic != policy.automatic { policy.automatic = automatic } }
@@ -77,6 +89,7 @@
 
         func check() {
             guard updater.canCheckForUpdates, !busy else { return }
+            status = nil
             busy = true
             updater.checkForUpdates()
         }
