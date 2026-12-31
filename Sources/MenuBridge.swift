@@ -10,6 +10,22 @@ enum MenuBridge {
         Notification.Name("io.emeren.skymra.menuRequest.v1.\(pid)")
     }
 
+    /// Only the stdio child collects optional hardware and file diagnostics.
+    /// Wait for a matching menu before doing any local reads.
+    static func serve() {
+        MCP.run { name, args in
+            guard var reply = MenuBridge.call(name, args) else { return nil }
+            if name == MCP.status {
+                StatusProbe.append(to: &reply)
+            } else if name == MCP.diagnostics {
+                reply["recoveryFilePresent"] = FileManager.default.fileExists(atPath: Engine.journal.path)
+                reply["displayCheck"] = UpdateHealth().status
+                reply["conflict"] = Engine.disputed
+            }
+            return reply
+        }
+    }
+
     static func start(_ controller: SkymraController) {
         DistributedNotificationCenter.default().addObserver(
             controller, selector: #selector(SkymraController.request(_:)),
@@ -72,7 +88,7 @@ enum MenuBridge {
         return nil
     }
 
-    static func call(_ name: String, _ args: MCP.Object) -> MCP.Object? {
+    private static func call(_ name: String, _ args: MCP.Object) -> MCP.Object? {
         let token = String(UUID().uuidString.prefix(18))
         guard let bundle = Bundle.main.bundleIdentifier,
             let target = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first(where: {

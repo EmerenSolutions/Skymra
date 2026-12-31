@@ -105,14 +105,17 @@ def check_protocol(binary):
     # Versions requiring JSON-RPC batches must negotiate a supported revision.
     lines = [initialize("2025-03-26"), message("notifications/initialized")]
     lines += [tool("settings", patch, i + 1) for i, patch in enumerate(invalid)]
-    lines += ["{" + "x" * 65537, message("ping", {}, "end")]
+    ping = message("ping", {}, "boundary")
+    lines += [ping.ljust(65536), ping.ljust(65537), "{", message("ping", {}, "end")]
     process = subprocess.run([binary, "--mcp"], input="\n".join(lines) + "\n",
                              capture_output=True, text=True, timeout=8, check=True)
     results = [json.loads(line) for line in process.stdout.splitlines()]
-    assert len(results) == len(invalid) + 3
+    assert len(results) == len(invalid) + 5
     assert results[0]["result"]["protocolVersion"] == "2025-11-25"
-    assert all(row["error"]["code"] == -32602 for row in results[1:-2])
-    assert results[-2]["error"]["code"] == -32700 and results[-1]["result"] == {}
+    assert all(row["error"]["code"] == -32602 for row in results[1:-4])
+    assert results[-4]["result"] == {} and results[-4]["id"] == "boundary"
+    assert all(row["error"]["code"] == -32700 for row in results[-3:-1])
+    assert results[-1]["id"] == "end" and results[-1]["result"] == {}
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -124,6 +127,8 @@ with tempfile.TemporaryDirectory() as tmp:
         with menu(first):
             assert call("status") == dict(enabled=False, brightnessPercent=42, nightShift=False, trueTone=True)
             assert call("settings", {"enabled": True}) == dict(enabled=True)
+            assert call("diagnostics") == dict(enabled=True, recoveryFilePresent=False,
+                                               displayCheck="offline", conflict=True)
             assert not other("status")["enabled"]
             assert call("status")["enabled"]
             with client(first, "--blocked") as slow:

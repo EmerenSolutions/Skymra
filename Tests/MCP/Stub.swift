@@ -17,6 +17,16 @@ final class Brightness {
     var toneOn: Bool? { true }
 }
 
+/// The diagnostic paths resolve only inside this temporary fixture.
+enum Engine {
+    static let journal = Bundle.main.bundleURL.appendingPathComponent("missing-fixture.json")
+    static let disputed = true
+}
+
+struct UpdateHealth {
+    let status = "offline"
+}
+
 /// No display, location or preference adapters are linked into this fixture.
 @main @MainActor
 final class SkymraController: NSObject {
@@ -29,11 +39,7 @@ final class SkymraController: NSObject {
 
     static func main() {
         if CommandLine.arguments.contains("--mcp") {
-            MCP.run { name, args in
-                guard var reply = MenuBridge.call(name, args) else { return nil }
-                if name == MCP.status { StatusProbe.append(to: &reply) }
-                return reply
-            }
+            MenuBridge.serve()
             return
         }
         precondition(MenuBridge.notice(for: getpid()) != MenuBridge.notice(for: getpid() + 1))

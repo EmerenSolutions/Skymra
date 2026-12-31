@@ -4,17 +4,7 @@ import ServiceManagement
 signal(SIGPIPE, SIG_IGN)
 if CommandLine.arguments.contains("--mcp") {
     guard CommandLine.arguments.count == 2 else { exit(64) }
-    MCP.run { name, args in
-        guard var reply = MenuBridge.call(name, args) else { return nil }
-        if name == MCP.status {
-            StatusProbe.append(to: &reply)
-        } else if name == MCP.diagnostics {
-            reply["recoveryFilePresent"] = FileManager.default.fileExists(atPath: Engine.journal.path)
-            reply["displayCheck"] = UpdateHealth().status
-            reply["conflict"] = Engine.disputed
-        }
-        return reply
-    }
+    MenuBridge.serve()
     exit(0)
 }
 if CommandLine.arguments.contains("--check") {
