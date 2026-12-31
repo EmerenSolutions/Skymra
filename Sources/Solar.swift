@@ -4,7 +4,21 @@ enum SolarPhase: String, CaseIterable {
     case dawn = "Dawn", daylight = "Daylight", evening = "Evening", night = "Night"
 }
 
+/// Consecutive observed solar crossings bracket the actual day or night,
+/// including nights that straddle midnight or a clock change.
+struct SkyArc: Equatable {
+    let start: Date
+    let end: Date
+    let sun: Bool
+
+    func progress(_ now: Date) -> Double? {
+        guard now >= start, now < end else { return nil }
+        return now.timeIntervalSince(start) / end.timeIntervalSince(start)
+    }
+}
+
 struct SolarState {
+    let arc: SkyArc?
     let kelvin: Double?  // precise solar curve
     /// Keep the curve continuous while matching the helper's restoration threshold.
     var displayTarget: Double? { kelvin.flatMap { Solar.restoresDisplay($0) ? nil : $0 } }
@@ -47,6 +61,7 @@ enum Solar {
         let event = position.next.map { Date(timeIntervalSince1970: $0.time) }
         let deadline = event ?? date.addingTimeInterval(6 * 3600)
         return SolarState(
+            arc: plan.arc,
             kelvin: position.value >= neutral ? nil : position.value,
             phase: position.phase,
             nextChange: position.moving ? min(deadline, date.addingTimeInterval(5)) : deadline,
@@ -89,6 +104,7 @@ enum Solar {
     }
 
     private struct Plan {
+        var arc: SkyArc?
         var sunrise: Date?
         var sunset: Date?
         private let fallback: Double
@@ -129,6 +145,11 @@ enum Solar {
                 }
                 a = b
                 light = nextLight
+            }
+            if let i = edges.firstIndex(where: { $0.time > now }), i > 0 {
+                arc = SkyArc(
+                    start: Date(timeIntervalSince1970: edges[i - 1].time),
+                    end: Date(timeIntervalSince1970: edges[i].time), sun: edges[i - 1].rising)
             }
             for (i, event) in edges.enumerated() {
                 let t = event.time

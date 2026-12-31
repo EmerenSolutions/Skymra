@@ -150,6 +150,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         if notification.name == NSWorkspace.willSleepNotification { sleeping = true }
         if notification.name == NSWorkspace.screensDidSleepNotification { screensAsleep = true }
         if notification.name == NSWorkspace.sessionDidResignActiveNotification { sessionInactive = true }
+        if model.skyVisible { model.skyVisible = false }
         schedule.stop()
         display.send(nil, sleeping: sleeping || screensAsleep)
         feedback()
@@ -165,6 +166,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         }
         if notification.name == NSWorkspace.sessionDidBecomeActiveNotification { sessionInactive = false }
         guard !suspended else { return }
+        if popover.isShown && !model.skyVisible { model.skyVisible = true }
         revalidateDisplay = true
         travel.refresh()
         update()
@@ -192,6 +194,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         guard !shutdown else { return }
         let state = schedule.current(
             latitude: travel.latitude, longitude: travel.longitude, evening: model.evening, night: model.night)
+        publish(\.arc, state?.arc)
         publish(\.sunrise, state?.sunrise)
         publish(\.sunset, state?.sunset)
         publish(\.phase, state?.phase ?? .daylight)
@@ -288,9 +291,10 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         refreshLoginStatus()
         update()
         NSApp.activate(ignoringOtherApps: true)
+        model.skyVisible = true
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
-    func popoverDidClose(_ notification: Notification) { model.settingsVisible = false }
+    func popoverDidClose(_ notification: Notification) { model.skyVisible = false; model.settingsVisible = false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         show(); return true
     }

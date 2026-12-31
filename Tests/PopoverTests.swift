@@ -26,7 +26,38 @@ struct PopoverTests {
             let icon = StatusIcon.image(enabled: enabled)
             precondition(icon.isTemplate && icon.size == NSSize(width: 21, height: 21))
         }
+        let noon = ISO8601DateFormatter().date(from: "2026-03-20T12:00:00Z")!
+        func arc(_ lat: Double, _ lon: Double, _ time: Date) -> SkyArc? {
+            Solar.state(at: time, latitude: lat, longitude: lon, evening: 3400, night: 1900).arc
+        }
+        let day = arc(0, 0, noon)!
+        let night = arc(0, 180, noon)!
+        precondition(day.sun && !night.sun && day.progress(day.start) == 0 && day.progress(day.end) == nil)
+        precondition(abs(day.progress(noon)! - 0.5) < 0.05)
+        precondition(arc(90, 0, noon.addingTimeInterval(86400 * 90)) == nil)
+        for sun in [true, false] {
+            var frames = [Data]()
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let light = SkyLight(sun: sun, progress: t)
+                let frame = ArchipelagoScene(phase: sun ? .daylight : .night, enabled: true, light: light).image!
+                if t == 0.5 { precondition(light.y == 28) }
+                if t == 1 { precondition(light.y + 11 < 92) }
+                frames.append(pixels(frame, scale: 2))
+                if let folder = ProcessInfo.processInfo.environment["SKYMRA_PREVIEW"] {
+                    let rep = NSBitmapImageRep(data: frame.tiffRepresentation!)!
+                    try rep.representation(using: .png, properties: [:])!.write(
+                        to: URL(fileURLWithPath: folder + "/sky-\(sun)-\(t).png"))
+                }
+            }
+            for pair in zip(frames, frames.dropFirst()) {
+                // The sky and water must both change at fixed palette.
+                let row = 672 * 4
+                precondition(pair.0[40 * row..<218 * row] != pair.1[40 * row..<218 * row])
+                precondition(pair.0[250 * row..<310 * row] != pair.1[250 * row..<310 * row])
+            }
+        }
         let model = PanelModel()
+        model.skyVisible = true
         for state in [RestorationState.restoring, .failed, .idle, .confirmed] {
             model.enabled = false
             model.restoration = state

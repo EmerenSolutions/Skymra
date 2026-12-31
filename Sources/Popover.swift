@@ -40,6 +40,8 @@ final class PanelModel: ObservableObject {
     @Published var kelvin: Int?
     @Published var phase: SolarPhase = .daylight
     @Published var next = ""
+    @Published var arc: SkyArc?
+    @Published var skyVisible = false
     @Published var sunrise: Date?
     @Published var sunset: Date?
     @Published var message = ""
@@ -95,14 +97,13 @@ final class PanelModel: ObservableObject {
         }
 
         private var hero: some View {
-            ArchipelagoScene(phase: model.phase, enabled: model.enabled)
-                .equatable()
+            SkyView(phase: model.phase, enabled: model.enabled, arc: model.arc, visible: model.skyVisible)
                 .frame(width: 336, height: 175)
                 .clipped()
                 .accessibilityHidden(true)
                 .overlay {
                     LinearGradient(
-                        colors: [.black.opacity(contrast == .increased ? 0.54 : 0.16), .clear],
+                        colors: [.black.opacity(contrast == .increased ? 0.68 : 0.38), .clear],
                         startPoint: .leading, endPoint: UnitPoint(x: 0.67, y: 0.5))
                 }
                 .overlay(alignment: .topLeading) {
