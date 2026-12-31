@@ -77,75 +77,90 @@ func render(_ pixels: Int) -> Data {
             fill, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
     }
 
-    // Dusk, with the brightest point just below the apparent horizon.
+    func shape(_ tint: Int, _ points: [(CGFloat, CGFloat)]) {
+        ctx.addLines(between: points.map(point))
+        ctx.closePath()
+        ctx.setFillColor(color(tint))
+        ctx.fillPath()
+    }
+
+    // The menu's archipelago at last light, with a clear gap between the islands.
     vertical(
-        [color(0x242052), color(0x583176), color(0xd65673), color(0xff9b54)],
-        100, 632, [0, 0.35, 0.75, 1])
-    glow(point(500, 582), radius: 398, tint: 0xff9b2b, intensity: 0.95)
-    glow(point(490, 547), radius: 247, tint: 0xffca43, intensity: 0.9)
+        [color(0x172442), color(0x536698), color(0xb294a3), color(0xffb478)],
+        100, 580, [0, 0.42, 0.74, 1])
+    glow(point(480, 532), radius: 375, tint: 0xff9560, intensity: 0.85)
+    glow(point(480, 508), radius: 247, tint: 0xffce79, intensity: 0.95)
+    ctx.saveGState()
+    let radius: CGFloat = compact ? 205 : 176
+    ctx.addEllipse(in: CGRect(x: 480 - radius, y: 496 - radius, width: 2 * radius, height: 2 * radius))
+    ctx.clip()
+    vertical([color(0xfffbea), color(0xffe39e), color(0xffb45e)], 320, 590, [0, 0.65, 1])
+    ctx.restoreGState()
 
-    let orbit = CGMutablePath()
-    orbit.move(to: point(198, 538))
-    orbit.addCurve(to: point(658, 262), control1: point(224, 336), control2: point(421, 177))
-    orbit.addCurve(
-        to: point(198, 538), control1: point(417, compact ? 72 : 116),
-        control2: point(191, 325))
-    ctx.addPath(orbit)
-    ctx.setFillColor(color(0xffe6c6, compact ? 0.98 : 0.86))
-    ctx.fillPath()
+    if !compact {
+        for (x, y, r): (CGFloat, CGFloat, CGFloat) in [(258, 304, 4), (615, 212, 6), (710, 257, 3), (390, 197, 3)] {
+            ctx.setFillColor(color(0xfff5dd, 0.9))
+            ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+        }
+        shape(0x81718a, [(90, 470), (248, 498), (326, 499), (378, 538), (428, 547), (467, 574), (90, 590)])
+        shape(0x625e7e, [(940, 412), (805, 458), (690, 477), (628, 525), (579, 537), (522, 574), (940, 586)])
+    }
 
-    func star(_ x: CGFloat, _ y: CGFloat, size: CGFloat) {
+    ctx.saveGState()
+    ctx.clip(to: CGRect(x: 90, y: 574, width: 850, height: 360))
+    vertical([color(0xe69b83), color(0x576390), color(0x172540)], 574, 924, [0, 0.34, 1])
+    glow(point(480, 575), radius: 263, tint: 0xffae67, intensity: 0.9)
+    ctx.restoreGState()
+
+    let shore = 0x131f38
+    shape(0x34436a, [(90, 417), (188, 456), (245, 463), (301, 516), (409, 560), (433, 579), (90, 581)])
+    shape(0x293757, [(940, 440), (750, 493), (690, 541), (603, 566), (572, 586), (940, 590)])
+    shape(shore, [(90, 473), (196, 517), (222, 541), (311, 563), (367, 598), (90, 608)])
+    shape(shore, [(940, 428), (829, 482), (797, 515), (746, 529), (700, 584), (623, 619), (940, 626)])
+
+    func pine(_ x: CGFloat, _ y: CGFloat, _ height: CGFloat) {
         ctx.saveGState()
         ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: size, y: size)
-        ctx.beginPath()
-        ctx.move(to: point(0, -1))
-        for _ in 0..<4 {
-            ctx.addCurve(to: point(1, 0), control1: point(0.13, -0.26), control2: point(0.26, -0.13))
-            ctx.rotate(by: .pi / 2)
-        }
-        ctx.closePath()
-        ctx.setFillColor(color(0xfff8dd))
-        ctx.fillPath()
+        ctx.scaleBy(x: height / 100, y: height / 100)
+        shape(
+            shore,
+            [
+                (0, -100), (-13, -65), (-8, -67), (-21, -39), (-13, -42), (-30, -12), (-3, -17),
+                (-3, 4), (3, 4), (3, -17), (27, -12), (13, -42), (21, -39), (8, -67), (13, -65),
+            ])
         ctx.restoreGState()
     }
-    glow(point(716, 290), radius: 100, tint: 0xffb565, intensity: 0.35)
-    star(716, 290, size: compact ? 92 : 67)
-    if !compact { star(795, 374, size: 23) }
+    pine(804, 530, 238)
+    if !compact {
+        pine(894, 491, 154)
+        pine(732, 556, 112)
+        pine(169, 535, 143)
+        pine(234, 557, 84)
+    }
 
-    // The thin crescent under the sun is formed by the gap between the waves.
-    ctx.saveGState()
-    let diameter: CGFloat = compact ? 428 : 390
-    ctx.addEllipse(in: CGRect(x: 512 - diameter / 2, y: 533 - diameter / 2, width: diameter, height: diameter))
-    ctx.clip()
-    vertical([color(0xfffdf0), color(0xffef99), color(0xffb638)], 334, 675, [0, 0.54, 1])
-    ctx.restoreGState()
-
-    let water = CGMutablePath()
-    water.move(to: point(70, 530))
-    water.addCurve(to: point(952, 529), control1: point(468, 492), control2: point(546, 739))
-    water.addLine(to: point(952, 960))
-    water.addLine(to: point(70, 960))
-    water.closeSubpath()
-    ctx.saveGState()
-    ctx.addPath(water)
-    ctx.clip()
-    vertical([color(0x982e66), color(0xe7445e), color(0xffaa48)], 534, 810)
-    glow(point(505, 609), radius: 231, tint: 0xffad39, intensity: 0.93)
-    ctx.restoreGState()
-
-    let coast = CGMutablePath()
-    coast.move(to: point(65, 576))
-    coast.addCurve(to: point(945, 540), control1: point(397, 795), control2: point(648, 723))
-    coast.addLine(to: point(945, 980))
-    coast.addLine(to: point(65, 980))
-    coast.closeSubpath()
-    ctx.saveGState()
-    ctx.addPath(coast)
-    ctx.clip()
-    vertical([color(0x632655), color(0x341e52), color(0x19193e)], 560, 928)
-    glow(point(431, 628), radius: 310, tint: 0xf03c51, intensity: 0.50)
-    ctx.restoreGState()
+    // Fewer, thicker bands keep the reflection legible at Finder list sizes.
+    func ripple(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ tint: Int) {
+        shape(
+            tint,
+            [
+                (x - width / 2, y), (x - width * 0.2, y - height / 2), (x + width / 2, y),
+                (x + width * 0.12, y + height / 2),
+            ])
+    }
+    if compact {
+        ripple(480, 622, 350, 58, 0xffecae)
+        ripple(480, 711, 243, 53, 0xffca89)
+        ripple(480, 800, 138, 46, 0xffaf83)
+    } else {
+        ripple(480, 591, 173, 16, 0xffeda9)
+        ripple(482, 617, 235, 22, 0xffedb4)
+        ripple(459, 647, 197, 25, 0xffda90)
+        ripple(510, 685, 165, 22, 0xffbe84)
+        ripple(472, 730, 137, 20, 0xffbd91)
+        ripple(493, 785, 87, 14, 0xffb88e)
+        ripple(240, 673, 201, 9, 0x9291ae)
+        ripple(742, 726, 217, 10, 0x727ea3)
+    }
 
     if !compact {
         ctx.addPath(outline)
