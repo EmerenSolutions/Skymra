@@ -289,14 +289,21 @@ struct Scenarios {
             !model.login && login.writes == 4 && login.status == .notFound,
             "reading external Login Items changes never triggers unregister")
 
+        let firstSky = model.sky
         travel.fix(0)
         until { Fixture.commands.last == "1900.000" && model.kelvin == 1900 }
         expect(Fixture.commands == ["1900.000"] && model.kelvin == 1900, "night at equator")
         expect(model.sunrise != nil && model.sunset != nil && model.phase == .night, "night scene and local sun times")
-        expect(model.arc?.sun == false && model.skyVisible, "visible night arc")
+        expect(firstSky != nil, "open captures a fallback even without a fix")
+        travel.fix(0)
+        expect(model.sky == firstSky, "a late location does not redraw the open sky")
         model.settingsVisible = true
         app.popoverDidClose(notice)
-        expect(!model.skyVisible, "closing stops the sky timeline")
+        expect(model.sky == nil, "closing releases the snapshot")
+        NSPopover.current?.performClose(nil)
+        _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+        let frozen = model.sky
+        expect(frozen?.sun == false && frozen != firstSky, "reopen uses the current location")
         expect(!model.settingsVisible, "closing settings returns to the landscape on next open")
         wait()
         var updates = 0
@@ -313,7 +320,7 @@ struct Scenarios {
         let count = travel.refreshes
         workspace(NSWorkspace.willSleepNotification)
         until { model.restoration == .confirmed }
-        expect(!model.skyVisible, "sleep pauses sky updates")
+        expect(model.sky == frozen, "sleep leaves the snapshot alone")
         expect(Fixture.commands.last == "off", "sleep restores display")
         let sleepCount = Fixture.commands.count
         travel.onChange()
@@ -329,7 +336,7 @@ struct Scenarios {
         expect(
             Fixture.commands.last == "wake 1900.000" && travel.refreshes > count,
             "wake validates display and refreshes location")
-        expect(model.skyVisible == (NSPopover.current?.isShown == true), "resume sky only for an open panel")
+        expect(model.sky == frozen, "wake keeps the open snapshot")
         let awakeCount = Fixture.commands.count
         workspace(NSWorkspace.screensDidWakeNotification)
         until { Fixture.commands.count > awakeCount }
@@ -419,7 +426,7 @@ struct Scenarios {
         Fixture.reply("HOLD_TARGET")
         travel.fix(180)
         until { Fixture.commands.last == "1900.000" }
-        expect(model.arc?.sun == false, "travel replaces the daytime sky with the local night")
+        expect(model.sky == frozen, "travel and time changes leave the illustration unchanged")
         expect(model.kelvin == nil, "travel waits for a verified adjustment after daylight")
         try! Data().write(to: Fixture.release)
         until { model.kelvin == 1900 }

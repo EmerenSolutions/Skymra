@@ -5,8 +5,7 @@ import Foundation
 let drawing = try String(contentsOfFile: "Tools/Archipelago.svg", encoding: .utf8)
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
 
-/// A palette for one solar phase. Its name must match the SVG layer and
-/// SolarPhase raw value so the app can find both normal and muted artwork.
+/// Named color stops shared by the renderer and the template archive.
 struct Light {
     let name: String
     let sky: String  // zenith, middle, horizon, cloud, distant island, headland
@@ -16,6 +15,11 @@ struct Light {
 }
 
 let phases = [
+    Light(
+        name: "Blue",
+        sky: "19294d 525f91 d19a94 cab5cb 756d90 484b71",
+        water: "997e99 273963 ffc1a3", shore: "86667c 3b3957 2e304c 171c35 50495f",
+        cabin: "933f40 572e40 e0aa91 252b44 ffc26b ff9b55"),
     Light(
         name: "Dawn",
         sky: "414761 ac7881 ffd097 ffd9ad ba8581 7c6577",
@@ -33,18 +37,10 @@ let phases = [
         cabin: "ae4b34 713638 f3bc91 352940 ffd68a ffa75a"),
     Light(
         name: "Night",
-        sky: "101a31 283d60 817c9b a7acc8 524f71 323959",
-        water: "646485 172742 b7bcd1", shore: "505471 2b314c 202b42 10192e 36445b",
-        cabin: "6f3840 442934 a39798 191e34 ffc473 191e34"),
+        sky: "080f24 162846 435778 7386a5 334664 223451",
+        water: "344c6b 0b182f 9abadd", shore: "505471 2b314c 202b42 10192e 36445b",
+        cabin: "6f3840 442934 a39798 191e34 ffc473 ed9045"),
 ]
-
-func ink(_ hex: Substring, muted: Bool) -> String {
-    if !muted { return "#" + hex }
-    let value = Int(hex, radix: 16)!
-    let rgb = [16, 8, 0].map { Double((value >> $0) & 255) }
-    let gray = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-    return "#" + rgb.map { String(format: "%02x", Int((gray * 0.83 + $0 * 0.17).rounded())) }.joined()
-}
 
 let keys = """
     zenith middle horizon cloud distance cape
@@ -52,24 +48,13 @@ let keys = """
     granite shade foliage ink needles
     red wall trim glass kitchen lamp
     """.split(whereSeparator: { $0.isWhitespace })
-var scenes: [String: Data] = [:]
+// Store one template with compact palette stops. Never rasterize a
+// sequence of frames or make a second set of muted resources.
+var scenes = ["drawing": drawing, "keys": keys.joined(separator: " ")]
 for phase in phases {
-    let palette = [phase.sky, phase.water, phase.shore, phase.cabin].joined(separator: " ").split(separator: " ")
-    precondition(palette.count == keys.count)
-    for muted in [false, true] {
-        var svg = drawing
-        for (key, color) in zip(keys, palette) {
-            svg = svg.replacingOccurrences(of: "var(--\(key))", with: ink(color, muted: muted))
-        }
-        for item in phases {
-            svg = svg.replacingOccurrences(of: "var(--\(item.name))", with: item.name == phase.name ? "1" : "0")
-        }
-        svg = svg.replacingOccurrences(of: "var(--light)", with: ink("fff1d2", muted: muted))
-        precondition(!svg.contains("var("))
-        scenes[phase.name + (muted ? "-Off" : "")] = Data(svg.utf8)
-    }
+    let palette = [phase.sky, phase.water, phase.shore, phase.cabin].joined(separator: " ")
+    precondition(palette.split(separator: " ").count == keys.count)
+    scenes[phase.name] = palette
 }
-
-// Compress the drawings together so the shared shoreline is stored only once.
 let archive = try PropertyListEncoder().encode(scenes) as NSData
 try archive.compressed(using: .lzma).write(to: out, options: .atomic)

@@ -1,89 +1,120 @@
 import SwiftUI
 
-/// Never schedule sky redraws while hidden. A static midpoint also avoids
-/// interpolating across unrelated places on travel or a change of phase.
-struct SkyView: View {
-    let phase: SolarPhase
-    let enabled: Bool
-    let arc: SkyArc?
-    let visible: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduced
+private struct Ink {
+    var r: Double, g: Double, b: Double
 
-    var body: some View {
-        if !visible {
-            Color.clear
-        } else if !reduced, let arc {
-            TimelineView(.periodic(from: arc.start, by: 60)) { tick in
-                ArchipelagoScene(
-                    phase: phase, enabled: enabled,
-                    light: SkyLight(sun: arc.sun, progress: arc.progress(tick.date) ?? 0.5)
-                ).equatable()
-            }
-        } else {
-            ArchipelagoScene(
-                phase: phase, enabled: enabled,
-                light: arc.map { SkyLight(sun: $0.sun, progress: 0.5) }
-            ).equatable()
-        }
+    init(_ hex: Int) {
+        r = Double(hex >> 16)
+        g = Double((hex >> 8) & 255)
+        b = Double(hex & 255)
+    }
+
+    func blend(_ other: Ink, _ t: Double) -> Ink {
+        var color = self
+        color.r += (other.r - r) * t
+        color.g += (other.g - g) * t
+        color.b += (other.b - b) * t
+        return color
+    }
+
+    func hex(_ enabled: Bool) -> String {
+        let gray = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return "#"
+            + [r, g, b].map {
+                let value = enabled ? $0 : gray * 0.83 + $0 * 0.17
+                return String(format: "%02x", Int(max(0, min(255, value.rounded()))))
+            }.joined()
     }
 }
 
-/// Keep the rising light below the reading until it clears the text.
-struct SkyLight: Equatable {
-    let sun: Bool
-    let x: Double
-    let y: Double
-
-    init(sun: Bool, progress: Double) {
-        self.sun = sun
-        let t = min(1, max(0, progress))
-        x = (2 * (186 + 74 * (t + 0.16 * sin(.pi * t)))).rounded() / 2
-        // The eastern shoreline is higher than the open water on the left.
-        let drop = t < 0.5 ? 78.0 : 49.0
-        y = (2 * (28 + drop * pow(cos(.pi * t), 2))).rounded() / 2
+extension SkyLight {
+    /// Smoothly mix palette stops by degrees above the horizon. Morning and
+    /// evening are selected on opposite sides of each solar crossing.
+    func artwork(_ archive: [String: String]) -> Data? {
+        guard var svg = archive["drawing"], let fields = archive["keys"] else { return nil }
+        func ramp(_ low: Double, _ high: Double) -> Double {
+            let t = min(1, max(0, (elevation - low) / (high - low)))
+            return t * t * (3 - 2 * t)
+        }
+        let blue = ramp(-14, -6)
+        let amber = ramp(-6, 1)
+        let day = ramp(0, 26)
+        let darkness = 1 - ramp(-10, -1)
+        let evening = sun ? progress > 0.5 : progress < 0.5
+        let window = 1 - ramp(-5, 7)
+        let moon = sun ? 0 : height * darkness
+        let keys = fields.split(separator: " ").map(String.init)
+        let palettes = ["Night", "Blue", evening ? "Evening" : "Dawn", "Daylight"].map {
+            archive[$0]?.split(separator: " ").compactMap { Int($0, radix: 16).map(Ink.init) } ?? []
+        }
+        guard palettes.allSatisfy({ $0.count == keys.count }) else { return nil }
+        var colors = [String: Ink]()
+        for (i, key) in keys.enumerated() {
+            colors[key] = palettes[0][i].blend(palettes[1][i], blue)
+                .blend(palettes[2][i], amber).blend(palettes[3][i], day)
+        }
+        let low = 1 - height
+        let glow = sun ? Ink(0xffbb62).blend(Ink(0xfff9df), ramp(-2, 18)) : Ink(0xffd5aa).blend(Ink(0xe5f0ff), darkness)
+        colors["light"] = glow
+        let horizon = colors["horizon"] ?? glow
+        colors["distance"] = colors["distance"]?.blend(horizon, 0.12 + 0.27 * low)
+        colors["cape"] = colors["cape"]?.blend(horizon, 0.13 * low)
+        for key in ["middle", "bay", "sea", "trim", "needles"] {
+            colors[key] = colors[key]?.blend(Ink(0x91b8ef), 0.13 * moon)
+        }
+        let overhead = ramp(14, 55)
+        for key in ["zenith", "middle", "bay", "sea", "foliage"] {
+            colors[key] = colors[key]?.blend(Ink(0xb1e3f6), 0.22 * overhead)
+        }
+        // Side light travels from the gable to the wall across the bay.
+        let amount = sun ? 0.08 + 0.19 * low : 0.08 * moon
+        for key in ["red", "granite", "needles"] {
+            colors[key] = colors[key]?.blend(glow, amount * (1 - progress))
+        }
+        colors["wall"] = colors["wall"]?.blend(glow, amount * progress)
+        colors["kitchen"] = Ink(0x344957).blend(Ink(0xffc36e), window)
+        colors["lamp"] = Ink(0x273c43).blend(Ink(0xff994b), window * (0.68 + 0.32 * blue))
+        for (key, ink) in colors {
+            svg = svg.replacingOccurrences(of: "var(--\(key))", with: ink.hex(enabled))
+        }
+        let values: [String: Double] = [
+            "var(--Dawn)": evening ? 0 : blue * (1 - day),
+            "var(--Evening)": evening ? blue * (1 - day) : 0,
+            "var(--Daylight)": day, "var(--Night)": darkness,
+            "SKY_X": x, "SKY_Y": y, "SKY_SUN": sun ? 1 : 0, "SKY_MOON": sun ? 0 : 1,
+            "SKY_RADIUS": sun ? 45 + 49 * low : 31 + 15 * low,
+            "SKY_DISK": 10 + 2.8 * low, "SKY_GLOW": sun ? 0.26 + 0.54 * low : 0.21 + 0.15 * low,
+            "SKY_STRETCH": 1.03 + 0.50 * low, "SKY_WINDOWS": window,
+            "SKY_SHINE": sun ? 0.60 + 0.39 * low : 0.56 + 0.38 * moon,
+        ]
+        for (key, value) in values {
+            svg = svg.replacingOccurrences(of: key, with: String(value))
+        }
+        guard !svg.contains("var("), !svg.contains("SKY_") else { return nil }
+        return Data(svg.utf8)
     }
 }
 
 @MainActor
 struct ArchipelagoScene: View, Equatable {
-    let phase: SolarPhase
-    let enabled: Bool
-
-    var light: SkyLight? = nil
-
-    // Keep only the current Retina image. Temperature changes and reopening
-    // the popover reuse it without decoding the archive or redrawing the SVG.
-    private static var cached: (scene: ArchipelagoScene, image: NSImage)?
+    let light: SkyLight
+    private static var cached: (light: SkyLight, image: NSImage)?
 
     var image: NSImage? {
-        if let cached = Self.cached, cached.scene == self { return cached.image }
-        let name = phase.rawValue + (enabled ? "" : "-Off")
-        guard
-            let image = autoreleasepool(invoking: {
-                Self.render(
-                    name,
-                    light ?? SkyLight(sun: phase == .dawn || phase == .daylight, progress: phase == .dawn ? 0.08 : 0.5))
-            })
-        else { return nil }
-        Self.cached = (self, image)
+        if let cached = Self.cached, cached.light == light { return cached.image }
+        guard let image = autoreleasepool(invoking: { Self.render(light) }) else { return nil }
+        Self.cached = (light, image)
         return image
     }
 
-    private static func render(_ name: String, _ light: SkyLight) -> NSImage? {
+    private static func render(_ light: SkyLight) -> NSImage? {
         let width = 672, height = 350
         let rect = CGRect(x: 0, y: 0, width: width, height: height)
         guard let url = Bundle.main.url(forResource: "Scenes", withExtension: "lzma"),
             let archive = NSData(contentsOf: url),
             let data = try? archive.decompressed(using: .lzma),
-            let scenes = try? PropertyListDecoder().decode([String: Data].self, from: data as Data),
-            let svg = scenes[name],
-            let drawing = NSImage(
-                data: Data(
-                    String(decoding: svg, as: UTF8.self)
-                        .replacingOccurrences(of: "SKY_X", with: String(light.x))
-                        .replacingOccurrences(of: "SKY_Y", with: String(light.y))
-                        .replacingOccurrences(of: "SKY_SUN", with: light.sun ? "1" : "0")
-                        .replacingOccurrences(of: "SKY_MOON", with: light.sun ? "0" : "1").utf8)),
+            let scenes = try? PropertyListDecoder().decode([String: String].self, from: data as Data),
+            let svg = light.artwork(scenes), let drawing = NSImage(data: svg),
             let space = CGColorSpace(name: CGColorSpace.sRGB),
             let context = CGContext(
                 data: nil, width: width, height: height, bitsPerComponent: 8,

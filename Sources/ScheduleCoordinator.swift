@@ -8,7 +8,7 @@ final class ScheduleCoordinator {
     private(set) var timer: Timer?
     var onChange: () -> Void = {}
 
-    private var now: Date {
+    var now: Date {
         #if LIFECYCLE_TEST
             TestClock.now
         #else

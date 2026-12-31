@@ -27,19 +27,42 @@ struct PopoverTests {
             precondition(icon.isTemplate && icon.size == NSSize(width: 21, height: 21))
         }
         let noon = ISO8601DateFormatter().date(from: "2026-03-20T12:00:00Z")!
-        func arc(_ lat: Double, _ lon: Double, _ time: Date) -> SkyArc? {
-            Solar.state(at: time, latitude: lat, longitude: lon, evening: 3400, night: 1900).arc
+        func sample(_ lat: Double?, _ lon: Double?, _ time: Date) -> SkyLight {
+            Solar.sky(at: time, latitude: lat, longitude: lon, enabled: true)
         }
-        let day = arc(0, 0, noon)!
-        let night = arc(0, 180, noon)!
-        precondition(day.sun && !night.sun && day.progress(day.start) == 0 && day.progress(day.end) == nil)
-        precondition(abs(day.progress(noon)! - 0.5) < 0.05)
-        precondition(arc(90, 0, noon.addingTimeInterval(86400 * 90)) == nil)
+        let day = sample(0, 0, noon)
+        let night = sample(0, 180, noon)
+        precondition(day.sun && !night.sun && day.elevation > 85 && night.elevation < -85)
+        precondition(abs(day.progress - 0.5) < 0.05)
+        precondition(sample(nil, nil, noon) == sample(nil, nil, noon.addingTimeInterval(43200)))
+        for lat in [-90.0, 90] {
+            let polar = sample(lat, 0, noon.addingTimeInterval(86400 * 90))
+            precondition(polar.sun == (lat > 0) && polar.x.isFinite && polar.y.isFinite)
+        }
+        func sky(_ phase: SolarPhase, enabled: Bool) -> SkyLight {
+            switch phase {
+            case .dawn: return SkyLight(sun: true, progress: 0.03, elevation: 2, enabled: enabled)
+            case .daylight: return SkyLight(sun: true, progress: 0.5, elevation: 60, enabled: enabled)
+            case .evening: return SkyLight(sun: false, progress: 0.05, elevation: -6, enabled: enabled)
+            case .night: return SkyLight(sun: false, progress: 0.5, elevation: -30, enabled: enabled)
+            }
+        }
+        // Compare a fixed clear patch of sky, away from the disk and clouds.
+        func luminance(_ light: SkyLight) -> Int {
+            let image = ArchipelagoScene(light: light).image!
+            let data = pixels(image, scale: 2)
+            let offset = (65 * 672 + 84) * 4
+            return data[offset..<offset + 3].reduce(0) { $0 + Int($1) }
+        }
+        let noonLight = luminance(day)
+        let blueHour = luminance(sky(.evening, enabled: true))
+        precondition(noonLight > blueHour && blueHour > luminance(night))
+        precondition(luminance(night) > luminance(SkyLight(sun: false, progress: 0.01, elevation: -30, enabled: true)))
         for sun in [true, false] {
             var frames = [Data]()
             for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let light = SkyLight(sun: sun, progress: t)
-                let frame = ArchipelagoScene(phase: sun ? .daylight : .night, enabled: true, light: light).image!
+                let light = SkyLight(sun: sun, progress: t, elevation: sun ? 60 * sin(.pi * t) : -25, enabled: true)
+                let frame = ArchipelagoScene(light: light).image!
                 if t == 0.5 { precondition(light.y == 28) }
                 if t == 1 { precondition(light.y + 11 < 92) }
                 frames.append(pixels(frame, scale: 2))
@@ -50,14 +73,14 @@ struct PopoverTests {
                 }
             }
             for pair in zip(frames, frames.dropFirst()) {
-                // The sky and water must both change at fixed palette.
+                // Both sky and water must respond to a change in light.
                 let row = 672 * 4
                 precondition(pair.0[40 * row..<218 * row] != pair.1[40 * row..<218 * row])
                 precondition(pair.0[250 * row..<310 * row] != pair.1[250 * row..<310 * row])
             }
         }
         let model = PanelModel()
-        model.skyVisible = true
+        model.sky = day
         for state in [RestorationState.restoring, .failed, .idle, .confirmed] {
             model.enabled = false
             model.restoration = state
@@ -94,7 +117,9 @@ struct PopoverTests {
             for enabled in [true, false] {
                 model.enabled = enabled
                 let name = "Archipelago-" + phase.rawValue + (enabled ? "" : "-Off")
-                let scene = ArchipelagoScene(phase: phase, enabled: enabled)
+                let snapshot = sky(phase, enabled: enabled)
+                model.sky = snapshot
+                let scene = ArchipelagoScene(light: snapshot)
                 guard let image = scene.image else { fatalError("Missing artwork for " + name) }
                 precondition(scene.image === image, "Cache miss for " + name)
                 precondition(image.size == NSSize(width: 672, height: 350))
