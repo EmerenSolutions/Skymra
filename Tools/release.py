@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import sparkle
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_ID = "io.emeren.skymra"
@@ -39,6 +40,8 @@ BUNDLE_MODES = {
     f"{APP}/Contents/Resources/Skymra.icns": DATA,
     f"{APP}/Contents/Resources/Scenes.lzma": DATA,
 }
+BUNDLE_MODES.update({f"{APP}/{name}": mode for name, mode in sparkle.layout().items()})
+LINKS = {f"{APP}/{name}": target for name, target in sparkle.LINKS.items()}
 
 
 def require(condition, message):
@@ -77,6 +80,7 @@ def check_app(app, team, build, *, distribution):
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     expected = {"CFBundleIdentifier": APP_ID, "CFBundleExecutable": "Skymra",
                 "CFBundleShortVersionString": version(), "CFBundleVersion": str(build)}
+    expected.update(sparkle.settings())
     for key, value in expected.items():
         require(info.get(key) == value, f"Expected {key} {value}")
     binary = contents / "MacOS/Skymra"
@@ -93,6 +97,15 @@ def check_app(app, team, build, *, distribution):
     require(fields.get("Authority", "").startswith(authority + ": "), f"Expected {authority} signature")
     require(fields.get("CDHash"), "Missing code directory hash")
     require(re.search(r"flags=\S*\([^)]*\bruntime\b", details), "Missing hardened runtime")
+    require(hashlib.sha256((contents / "Resources/Sparkle-LICENSE").read_bytes()).hexdigest() == sparkle.LICENSE,
+            "Sparkle license mismatch")
+    for relative in sparkle.BINARIES:
+        require(output("lipo", "-archs", app / relative) == "arm64", "Unexpected nested architecture")
+        nested = output("codesign", "-dv", "--verbose=4", app / relative)
+        values = dict(line.split("=", 1) for line in reversed(nested.splitlines()) if "=" in line)
+        require(values.get("TeamIdentifier") == team and values.get("Authority") == fields["Authority"]
+                and re.search(r"flags=\S*\([^)]*\bruntime\b", nested)
+                and (not distribution or values.get("Timestamp")), f"Incorrect signature: {relative}")
     if distribution:
         require(fields.get("Timestamp"), "Missing secure timestamp")
         subprocess.run(["xcrun", "stapler", "validate", app], check=True)
@@ -105,6 +118,8 @@ def prepare(team, last_build):
     require(0 <= last_build < 999999999, "Invalid previous build")
     commit = clean_commit()
     require(os.environ.get("SIGN_IDENTITY", "-") not in ("", "-"), "Set SIGN_IDENTITY to an Apple Development identity")
+    sparkle.settings()
+    require(os.environ.get("SKYMRA_SPARKLE_ARCHIVE"), "Set SKYMRA_SPARKLE_ARCHIVE")
     # git archive omits this checkout's ignored counter. build.sh also checks
     # the shared cache and any installed copies.
     local = ROOT / "build-number.txt"
@@ -177,6 +192,13 @@ def bundle_contents(app, *, normalize=False):
     for path in chain([app], app.rglob("*")):
         info = path.lstat()
         name = path.relative_to(app.parent).as_posix()
+        if name in LINKS:
+            require(stat.S_ISLNK(info.st_mode) and os.readlink(path) == LINKS[name], f"Unexpected symlink: {name}")
+            if normalize:
+                os.lchmod(path, stat.S_IMODE(BUNDLE_MODES[name]))
+            modes[name] = path.lstat().st_mode
+            require(modes[name] == BUNDLE_MODES[name], f"Incorrect permissions: {name}")
+            continue
         if stat.S_ISDIR(info.st_mode):
             name += "/"
         else:
@@ -204,10 +226,14 @@ def verify(path, team, build, *, expected=None):
             require(name not in seen and BUNDLE_MODES.get(name) == entry.external_attr >> 16
                     and (not entry.is_dir() or entry.file_size == 0),
                     f"Unexpected ZIP entry or permissions: {name}")
+            if name in LINKS:
+                target = LINKS[name].encode()
+                require(entry.file_size == len(target) and archive.read(entry) == target, f"Unexpected ZIP link: {name}")
             seen.add(name)
         require(seen == BUNDLE_MODES.keys(), "Incomplete ZIP")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["ditto", "-x", "-k", path, tmp], check=True)
+        # ditto recreates links with the caller's umask. The parent is private.
+        subprocess.run(["ditto", "-x", "-k", path, tmp], check=True, umask=0o022)
         app = Path(tmp) / APP
         require(list(Path(tmp).iterdir()) == [app], "Unexpected files beside extracted app")
         contents = bundle_contents(app)

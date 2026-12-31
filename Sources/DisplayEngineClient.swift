@@ -16,6 +16,8 @@ final class DisplayEngineClient {
     private var ready = false
     private var startupFailed = false
     private var stopped = false
+    private var updateReply: ((Bool) -> Void)?
+    private var paused = false
     private var cleanupRequested = false
     private var verifyOnWake = false
     private enum Request { case startup, restore, sleep, target(Double) }
@@ -33,7 +35,7 @@ final class DisplayEngineClient {
     }
 
     func start() {
-        guard child == nil, !stopped else { return }
+        guard child == nil, !stopped, !paused else { return }
         let worker = Process(), commands = Pipe(), events = Pipe()
         worker.executableURL = Bundle.main.executableURL
         worker.arguments = ["--engine"]
@@ -75,6 +77,15 @@ final class DisplayEngineClient {
                 self.child = nil
                 self.input = nil
                 self.ready = false
+                if self.updateReply != nil && draining && self.restoration == .confirmed
+                    && worker.terminationReason == .exit && worker.terminationStatus == 0
+                    && DispatchTime.now() < self.expires
+                {
+                    self.cancelDeadline()
+                    self.paused = true
+                    self.finishPause(true)
+                    return
+                }
                 // Retry during a failed startup or while draining a timed-out
                 // worker must wait for that process to release Control.lock.
                 if (self.startupFailed || draining) && self.checkPendingRetry() {
@@ -90,6 +101,7 @@ final class DisplayEngineClient {
                         self.recoverAfterExit()
                     }
                 }
+                self.finishPause(false)
                 self.onChange()
             }
         }
@@ -128,7 +140,7 @@ final class DisplayEngineClient {
     /// Off takes priority and invalidates both. After restoration the caller
     /// recomputes the current schedule instead of replaying an old request.
     func send(_ value: Double?, revalidate: Bool = false, wake: Bool = false, sleeping: Bool = false) {
-        guard ready, issue.isEmpty, !stopped else { return }
+        guard ready, issue.isEmpty, !stopped, updateReply == nil else { return }
         if verifyOnWake {
             if !sleeping && pending == nil { requestRestore() }
             return
@@ -155,7 +167,7 @@ final class DisplayEngineClient {
     /// Only a user action can release an error latch. A timed-out helper
     /// cannot be reused, even if a delayed success arrives during Retry.
     func retry() {
-        guard !issue.isEmpty, !stopped else { return }
+        guard !issue.isEmpty, !stopped, updateReply == nil else { return }
         issue = ""
         warning = ""
         cleanupRequested = false
@@ -237,6 +249,7 @@ final class DisplayEngineClient {
         warning = ""
         issue = message
         restoration = .failed
+        finishPause(false)
     }
 
     private func handle(_ line: String) {
@@ -263,6 +276,14 @@ final class DisplayEngineClient {
             cancelDeadline()
             verifyOnWake = false
             restoration = .confirmed
+            if updateReply != nil {
+                // Keep the restore deadline armed through process exit. No
+                // wake or solar callback may reapply warmth in this interval.
+                awaitConfirmation(.restore)
+                restoration = .confirmed
+                try? input?.close()
+                input = nil
+            }
         } else if line.hasPrefix("APPLIED ") {
             guard case .target(let value) = pending else { return }
             let parts = line.split(separator: " ", maxSplits: 2)
@@ -299,8 +320,32 @@ final class DisplayEngineClient {
         onChange()
     }
 
+    /// Require a fresh matching acknowledgement and a clean exit after EOF.
+    /// An ordinary quit cancels the request without authorizing installation.
+    func pauseForUpdate(_ reply: @escaping (Bool) -> Void) {
+        guard ready, !stopped, issue.isEmpty, !verifyOnWake, input != nil,
+            pending == nil, recovery == nil, updateReply == nil
+        else { reply(false); return }
+        updateReply = reply
+        requestRestore()
+        onChange()
+    }
+
+    private func finishPause(_ success: Bool) {
+        let reply = updateReply
+        updateReply = nil
+        reply?(success)
+    }
+
+    func resumeAfterUpdate() {
+        guard paused, !stopped else { return }
+        paused = false
+        start()
+    }
+
     func stop() {
         stopped = true
+        finishPause(false)
         cancelDeadline()
         try? input?.close()
         // The helper restores independently on EOF even if macOS is slow.

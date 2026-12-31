@@ -137,12 +137,33 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             MenuBridge.start(self)
         #endif
         display.start()
+        #if SKYMRA_UPDATES
+            model.updates.start(prepare: prepareUpdate, resume: resumeUpdate)
+        #endif
         if model.enabled {
             if first { NSApp.activate(ignoringOtherApps: true) }
             travel.start()
         }
         update()
         if first { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.show() } }
+    }
+
+    func prepareUpdate(_ reply: @escaping (Bool) -> Void) {
+        guard !shutdown, !suspended else { reply(false); return }
+        display.pauseForUpdate { [weak self] restored in
+            guard let self, !self.shutdown, !self.suspended, restored else {
+                self?.resumeUpdate()
+                reply(false)
+                return
+            }
+            reply(true)
+        }
+    }
+
+    func resumeUpdate() {
+        guard !shutdown else { return }
+        display.resumeAfterUpdate()
+        update()
     }
 
     // Login status is an external service lookup. Check at launch, on

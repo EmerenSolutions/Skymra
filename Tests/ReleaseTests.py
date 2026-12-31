@@ -17,6 +17,8 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
 import release
+import sparkle
+import appcast
 
 
 class ReleaseTests(unittest.TestCase):
@@ -28,6 +30,13 @@ class ReleaseTests(unittest.TestCase):
         self.manifest = dict(build=24, team=self.team, cdhash="archive")
         self.path = self.work / f"Skymra-{release.version()}-arm64.zip"
         self.app = self.work / release.APP
+        env = patch.dict(os.environ, SKYMRA_PUBLIC_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                         SKYMRA_SPARKLE_ARCHIVE="/test/fixture")
+        env.start()
+        self.addCleanup(env.stop)
+        license_digest = patch.object(sparkle, "LICENSE", release.hashlib.sha256(b"fixture").hexdigest())
+        license_digest.start()
+        self.addCleanup(license_digest.stop)
         contents = self.app / "Contents"
         (contents / "Resources").mkdir(parents=True)
         (contents / "Resources/LICENSE").write_bytes((release.ROOT / "LICENSE").read_bytes())
@@ -39,7 +48,15 @@ class ReleaseTests(unittest.TestCase):
         binary.touch(mode=0o755)
         info = plistlib.loads((release.ROOT / "Info.plist").read_bytes())
         info["CFBundleVersion"] = "24"
+        info.update(sparkle.settings())
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        for name, mode in sparkle.layout().items():
+            path = self.app / name
+            if stat.S_ISREG(mode):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+            if stat.S_ISLNK(mode):
+                path.symlink_to(sparkle.LINKS[name])
 
     def test_prepare_seeds_counter_and_records_the_exact_build(self):
         checkout = self.work / "checkout"
@@ -119,15 +136,44 @@ class ReleaseTests(unittest.TestCase):
                               "Authority=Developer ID Application: Example", "Authority=Root", "Timestamp=Today",
                               "TeamIdentifier=" + self.team, "CDHash=accepted"])
         with patch.object(release, "output") as output, patch.object(release.subprocess, "run") as run:
-            output.side_effect = ["arm64", signature]
+            output.side_effect = ["arm64", signature] * 4
             signed = release.check_app(self.app, self.team, 24, distribution=True)
             self.assertEqual(signed["CDHash"], "accepted")
             self.assertEqual([call.args[0][0] for call in run.call_args_list],
                              ["codesign", "bash", "xcrun", "spctl", "syspolicy_check"])
+            output.side_effect = ["arm64", signature, "arm64", signature.replace(self.team, "WRONG")]
+            with self.assertRaisesRegex(SystemExit, "Incorrect signature"):
+                release.check_app(self.app, self.team, 24, distribution=True)
             for fragment in ("runtime", "Developer ID Application", self.team, "Timestamp", "CDHash"):
                 with self.subTest(fragment=fragment), self.assertRaises(SystemExit):
-                    output.side_effect = ["arm64", signature.replace(fragment, "invalid")]
+                    output.side_effect = ["arm64", signature.replace(fragment, "invalid")] * 4
                     release.check_app(self.app, self.team, 24, distribution=True)
+
+    def test_stable_feed(self):
+        self.path.write_bytes(b"archive")
+        xml = appcast.ET.fromstring(appcast.feed(self.path, 48, "A & B", "signature"))
+        self.assertEqual(xml.findtext("channel/{*}bundleIdentifier"), release.APP_ID)
+        item = xml.find("channel/item")
+        self.assertEqual(item.findtext("{*}version"), "48")
+        self.assertEqual(item.findtext("description"), "A & B")
+        self.assertEqual(item.find("enclosure").get("length"), "7")
+        with patch.object(release, "version", return_value="0.9.0"), self.assertRaises(SystemExit):
+            appcast.feed(self.path, 48, "Prerelease", "signature")
+
+    def test_framework_links_are_exact(self):
+        name = next(iter(release.LINKS))
+        path = self.work / name
+        path.unlink()
+        path.symlink_to("../../private")
+        with self.assertRaisesRegex(SystemExit, "Unexpected symlink"):
+            release.bundle_contents(self.app, normalize=True)
+        with zipfile.ZipFile(self.path, "w") as archive:
+            entry = zipfile.ZipInfo(name)
+            entry.external_attr = release.BUNDLE_MODES[name] << 16
+            archive.writestr(entry, b"../../private")
+        self.path.with_suffix(".zip.sha256").write_text(release.checksum(self.path))
+        with self.assertRaisesRegex(SystemExit, "Unexpected ZIP link"):
+            release.verify(self.path, self.team, 24)
 
     def test_rejects_bad_checksum_and_extra_files_before_extraction(self):
         with zipfile.ZipFile(self.path, "w") as archive:
@@ -192,7 +238,7 @@ class ReleaseTests(unittest.TestCase):
         self.path.with_suffix(".zip.sha256").write_text(release.checksum(self.path))
 
         def extract(command, **kwargs):
-            shutil.copytree(self.app, Path(command[-1]) / release.APP)
+            shutil.copytree(self.app, Path(command[-1]) / release.APP, symlinks=True)
 
         with patch.object(release.subprocess, "run", side_effect=extract), patch.object(release, "check_app") as check:
             file = self.app / "Contents/Resources/Scenes.lzma"
@@ -240,6 +286,8 @@ class ReleaseTests(unittest.TestCase):
     def test_packaging_checks_the_extracted_zip_under_private_umask(self):
         self.addCleanup(os.umask, os.umask(0o077))
         for path in [self.app, *self.app.rglob("*")]:
+            if path.is_symlink():
+                continue
             path.chmod(0o700 if path.is_dir() or path.name == "Skymra" else 0o600)
         (self.work / "submission-started").touch()
         real_run = subprocess.run
@@ -257,7 +305,9 @@ class ReleaseTests(unittest.TestCase):
             if not kwargs["distribution"]:
                 return {"CDHash": "archive"}
             for path in [app, *app.rglob("*")]:
-                mode = 0o755 if path.is_dir() or path.name == "Skymra" else 0o644
+                if path.is_symlink():
+                    continue
+                mode = 0o755 if path.is_dir() or path.name in ("Skymra", "Autoupdate", "Updater", "Sparkle") else 0o644
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
             self.assertEqual((team, build, kwargs["distribution"]), (self.team, 24, True))
             return {"CDHash": "accepted"}

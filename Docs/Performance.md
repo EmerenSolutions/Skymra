@@ -2,6 +2,21 @@
 
 Skymra runs two processes. The menu app calculates the schedule and the engine controls the display. Compare their combined cost during the same phase, with the same power source and display configuration. A steady daytime interval and a changing nighttime target have different workloads.
 
+## Skymra 1.2.0 development comparison
+
+On 2026-12-31, `v1.1.0` and `dec816b` ran side by side with the same simulated location, display and AppKit startup on macOS 27.3.1. Both used Swift `-Osize` with whole-module optimization and disposable ad hoc hosts. Each updater host made one request to a signed same-version loopback feed. These are medians of five 12-second windows after startup, counting the menu and engine together.
+
+| Phase | Version | CPU ms | Peak MiB | Interrupt wakeups | Bytes written |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Idle | 1.1.0 | 0.144 | 10.34 | 2 | 0 |
+| Idle | 1.2.0 | 0.167 | 11.61 | 2 | 0 |
+| Dawn fade | 1.1.0 | 1.820 | 10.56 | 3 | 0 |
+| Dawn fade | 1.2.0 | 1.911 | 11.89 | 3 | 0 |
+
+Both fades progressed from 5070 K to 5160 K. All four helpers restored and exited with no simulated journal. A shorter three-window run against an empty local feed showed 0.079 ms less idle CPU and 0.310 ms more fade CPU. The differences are small relative to variation between runs. The repeatable cost is about 1.3 MiB of memory with checks enabled. These samples exclude real hardware, the open menu, public network transfers, installation and battery impact.
+
+Matched ad hoc arm64 builds grew from 1,295,905 to 2,636,989 regular-file bytes and from 972,943 to 1,475,610 ZIP bytes. The main cost is bundling Sparkle's installer and resources. The framework excludes development files, Intel code and optional sandbox services. See the [review and release gates](UpdateReview.md).
+
 ## Skymra 1.1.0
 
 The verified [1.1.0 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.1.0) is 979,282 bytes compressed. The extracted app contains 1,313,751 bytes of regular files.

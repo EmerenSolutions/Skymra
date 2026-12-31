@@ -240,6 +240,36 @@ struct Scenarios {
         until { Fixture.commands.last == "EOF" }
     }
 
+    static func updateSafety() {
+        for scenario in ["day", "warm", "FAIL_OFF", "MISSING", "quit"] {
+            let client = DisplayEngineClient(timeout: 1)
+            client.start()
+            until { client.restoration == .idle }
+            if scenario != "day" {
+                client.send(3100)
+                until { client.restoration == .active }
+            }
+            if ["FAIL_OFF", "MISSING"].contains(scenario) { Fixture.reply(scenario) }
+            var results = [Bool]()
+            client.pauseForUpdate { results.append($0) }
+            client.send(2600, wake: true)
+            if scenario == "quit" { client.stop() }
+            until { !results.isEmpty }
+            let success = ["warm", "day"].contains(scenario)
+            expect(results == [success], "update safety: \(scenario)")
+            if success {
+                expect(Fixture.commands.suffix(2) == ["off", "EOF"], "restore and exit before update")
+                client.resumeAfterUpdate()
+                until { client.restoration == .idle }
+                client.send(3300)
+                until { client.confirmedTarget == 3300 }
+            }
+            client.stop()
+            wait()
+            expect(results.count == 1, "no late authorization")
+        }
+    }
+
     static func main() {
         signal(SIGPIPE, SIG_IGN)
         if CommandLine.arguments.count > 1 {
@@ -912,6 +942,7 @@ struct Scenarios {
         until { Fixture.commands.last == "EOF" }
         expect(Fixture.commands.last == "EOF" && !travel.running, "quit closes input and stops travel")
         targetAcknowledgements()
+        updateSafety()
         print("\(checks) offline controller checks, \(failures) failures")
         if failures > 0 { exit(1) }
     }

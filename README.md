@@ -64,6 +64,12 @@ Skymra uses Core Location and keeps one fix locally, rounded to 0.1 degrees, wit
 
 ## Updates and recovery
 
+The upcoming 1.2.0 distribution adds **Check for Updates…** in Settings. Users of 1.1.0 and earlier need one manual upgrade. Normal source builds stay offline for updates.
+
+The menu app checks GitHub daily by default. GitHub receives normal network request information, including the IP address and app version. Update checks send no location, display settings, MCP authorizations or system profile. Turn off **Check for updates automatically** for manual checks only.
+
+Skymra downloads and verifies a stable release before showing its notes. **Later** or dismissal leaves installation off and allows another prompt on the next check. **Install and Restart** requires a confirmed display restore and helper exit. Sparkle downloads and verifies the ZIP again for installation. The first prompt offers an unchecked option to install future releases automatically. It takes effect only with **Install and Restart**. Change it anytime in Settings. Manual checks always ask.
+
 Quit Skymra from the gear menu before updating. Wait for the original colors to return. Get the new ZIP from [Releases](https://github.com/EmerenSolutions/Skymra/releases), unzip it and replace the app in Applications. For source builds, run `git pull --ff-only` and repeat the source installation with the same signing method.
 
 To uninstall, disable **Open at login**, quit, confirm that your colors are back to normal and move Skymra from its Applications folder to Trash.
