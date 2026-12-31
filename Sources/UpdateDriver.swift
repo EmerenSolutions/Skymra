@@ -25,10 +25,8 @@
         @ObservedObject var driver: UpdateDriver
 
         static func versionLabel(_ info: [String: Any]) -> String {
-            guard let version = info["CFBundleShortVersionString"] as? String,
-                let build = info["CFBundleVersion"] as? String
-            else { return "Development build" }
-            return "Version \(version) (\(build))"
+            guard let version = info["CFBundleShortVersionString"] as? String else { return "Development build" }
+            return "Version \(version)"
         }
 
         var body: some View {

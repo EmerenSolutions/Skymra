@@ -267,7 +267,8 @@ struct PopoverTests {
         precondition(emptySize.width == 336 && emptySize.height >= 200)
         #if SKYMRA_UPDATES
             let info = ["CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "1234"]
-            precondition(UpdateSettings.versionLabel(info) == "Version 1.2.3 (1234)")
+            precondition(UpdateSettings.versionLabel(info) == "Version 1.2.3")
+            precondition(UpdateSettings.versionLabel(["CFBundleShortVersionString": "1.2.0"]) == "Version 1.2.0")
             precondition(UpdateSettings.versionLabel([:]) == "Development build")
             precondition(model.updates.status == nil)
             let window = NSWindow(
