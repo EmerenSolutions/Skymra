@@ -2,6 +2,11 @@ import AppKit
 import ServiceManagement
 
 signal(SIGPIPE, SIG_IGN)
+if CommandLine.arguments.contains("--mcp") {
+    guard CommandLine.arguments.count == 2 else { exit(64) }
+    MenuBridge.serve()
+    exit(0)
+}
 if CommandLine.arguments.contains("--check") {
     // Keep diagnostic mode read-only even with mixed command-line flags.
     var count: UInt32 = 0

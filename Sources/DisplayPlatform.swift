@@ -8,9 +8,10 @@ enum DisplayPlatform {
     static let version = ProcessInfo.processInfo.operatingSystemVersion
     static let build = systemBuild()
 
-    static func load() -> Bool {
-        dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY) != nil
-    }
+    /// Keep one reference for the process lifetime, even across repeated status reads.
+    private static let framework = dlopen(
+        "/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
+    static func load() -> Bool { framework != nil }
 
     static func resolve(_ name: String) -> AnyClass? { NSClassFromString(name) }
 

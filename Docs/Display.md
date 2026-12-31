@@ -8,7 +8,13 @@ During fades Skymra samples a smooth curve in reciprocal kelvin about every five
 
 The display helper receives fractional targets. The panel rounds to 10 K and the menu bar tooltip rounds to 1 K. If the built-in display is unavailable, mirrored or blocked by a controller error, Skymra skips the five-second checks. It still updates at solar events and checks every 15 minutes. A display change or Retry triggers an immediate check. macOS can delay long waits by up to one second to combine timer wakeups.
 
-The Archipelago landscape follows four phases of the same solar schedule. Dawn starts with the morning fade, daylight begins at neutral, evening starts with the sunset fade and night begins at the night target. Each phase has its own sky, reflections and window lights. The sun and moon are illustrative. The build packs the [shoreline](../Tools/Archipelago.svg) and [color palettes](../Tools/Landscapes.swift) into a single compressed collection of eight SVGs, including muted Off states. The [popover](../Sources/ArchipelagoScene.swift) renders the current scene at Retina resolution, applies the same paper grain for every phase and caches one image. It needs no separate timer.
+### Archipelago lighting
+
+Each time you open the menu, Skymra takes a snapshot of the local solar position and whether warmth is enabled. The illustration stays still until you close and reopen the menu, even if the time, location or settings change. Temperature readings and controls continue to update independently. The illustration has no timer or animation.
+
+The sun's elevation blends the [color palettes](../Tools/Landscapes.swift) across the [shoreline](../Tools/Archipelago.svg), sky, water and cabin. Low sunlight adds haze and longer reflections. Stars appear and windows light up as daylight fades. The crescent follows a stylized arc from sunset to the following sunrise. It does not predict lunar phases or actual moonrise.
+
+During polar days and nights Skymra uses apparent solar time if there are no nearby crossings. Without a location it shows a neutral daytime scene. The artwork is muted if automatic warmth is off when you open the menu.
 
 ## Display and recovery
 

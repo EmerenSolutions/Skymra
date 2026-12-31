@@ -17,6 +17,12 @@ struct UpdateHealth {
         }
     }
 
+    /// Keep the OS build number in local diagnostics only.
+    var verification: String {
+        guard Self.currentBuild != nil else { return "unknown" }
+        return stage == .verified ? "verified" : "pending"
+    }
+
     var status: String {
         guard let build = Self.currentBuild else { return "macOS build unknown. Verification cannot be saved." }
         let result = stage == .verified ? "verified" : "pending a successful warmth and restore cycle"

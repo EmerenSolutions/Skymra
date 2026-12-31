@@ -33,7 +33,8 @@ final class SMAppService {
     }
     func register() throws { try change(.enabled) }
     func unregister() throws { try change(.notRegistered) }
-    static func openSystemSettingsLoginItems() {}
+    static var opens = 0
+    static func openSystemSettingsLoginItems() { opens += 1 }
 }
 
 final class Travel {
@@ -43,6 +44,11 @@ final class Travel {
     var longitude: Double?
     var place = "Test location"
     var needsPermission = false
+    var status: LocationStatus {
+        if !running { return .off }
+        if needsPermission { return .permissionRequired }
+        return latitude == nil ? .unavailable : .available
+    }
     var message = ""
     var running = false
     var refreshes = 0

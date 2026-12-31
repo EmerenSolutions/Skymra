@@ -4,6 +4,28 @@ enum SolarPhase: String, CaseIterable {
     case dawn = "Dawn", daylight = "Daylight", evening = "Evening", night = "Night"
 }
 
+/// Captured at menu open. No location or clock is retained in the image.
+struct SkyLight: Equatable {
+    let sun: Bool
+    let progress: Double
+    let elevation: Double
+    let enabled: Bool
+
+    var height: Double {
+        sun ? sqrt(min(1, max(0, (elevation + 0.8333) / 60))) : sin(progress * .pi)
+    }
+
+    // Keep the disk to the right of the text as it clears the ridge.
+    var x: Double {
+        let track = 186 + 74 * (progress + 0.16 * sin(.pi * progress))
+        return max(track, 186 + 28 * min(1, height * 2))
+    }
+    var y: Double {
+        let ridge = 106 - 29 * min(1, progress * 2)
+        return ridge - (ridge - 28) * height
+    }
+}
+
 struct SolarState {
     let kelvin: Double?  // precise solar curve
     /// Keep the curve continuous while matching the helper's restoration threshold.
@@ -24,6 +46,35 @@ enum Solar {
     private static let horizon = sin(-0.8333 * rad)
     private static let neutral = 6500.0
     private static let warmest = 1900.0
+
+    /// Use actual solar altitude for light levels, including polar days.
+    /// A crescent traces the interval between sunset and sunrise. For
+    /// missing crossings, apparent solar time supplies a bounded fallback.
+    static func sky(at date: Date, latitude: Double?, longitude: Double?, enabled: Bool) -> SkyLight {
+        guard let latitude, let longitude, abs(latitude) <= 90, abs(longitude) <= 180 else {
+            return SkyLight(sun: true, progress: 0.5, elevation: 36, enabled: enabled)
+        }
+        let observer = Observer(lat: latitude, lon: longitude)
+        let t = date.timeIntervalSince1970
+        let altitude = observer.sineAltitude(t)
+        let sun = altitude >= horizon
+        // Solar noon is an integral phase. Bracket daylight between
+        // two midnights and darkness between two noons, independent of DST.
+        let phase = observer.apparentDay(t)
+        let center = sun ? phase.rounded() : floor(phase) + 0.5
+        let before = observer.transit(center - 0.5)
+        let middle = observer.transit(center)
+        let after = observer.transit(center + 0.5)
+        var progress = phase - center + 0.5
+        if observer.daylight(before) != sun, observer.daylight(middle) == sun, observer.daylight(after) != sun {
+            let start = observer.crossing(before, middle, startedLight: !sun)
+            let end = observer.crossing(middle, after, startedLight: sun)
+            if end > start { progress = (t - start) / (end - start) }
+        }
+        return SkyLight(
+            sun: sun, progress: min(1, max(0, progress)), elevation: asin(max(-1, min(1, altitude))) / rad,
+            enabled: enabled)
+    }
 
     /// The helper receives three decimals. Treat the last tenth of a kelvin
     /// as native before sending a target, so the panel cannot show an active
@@ -199,9 +250,11 @@ enum Solar {
             return t
         }
 
-        func daylight(_ time: Double) -> Bool {
+        func daylight(_ time: Double) -> Bool { sineAltitude(time) >= horizon }
+
+        func sineAltitude(_ time: Double) -> Double {
             let (phase, s) = sun(time)
-            return sinLat * s + cosLat * sqrt(1 - s * s) * cos(phase * turn) >= horizon
+            return sinLat * s + cosLat * sqrt(1 - s * s) * cos(phase * turn)
         }
 
         // Bisect the crossing in UTC. This avoids an acos domain failure at polar latitudes.

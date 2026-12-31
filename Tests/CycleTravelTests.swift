@@ -12,7 +12,7 @@ private func check(
     }
 }
 
-// Compile only with Sources/Solar.swift and Sources/Travel.swift. Module-local
+// Compile with the offline cycle-travel.sh harness. Module-local
 // test doubles shadow the platform services that Travel would otherwise call.
 // No live location requests, network monitoring, geocoding or defaults writes.
 enum NSApp { static var isActive = false }
@@ -272,12 +272,21 @@ struct CycleTravelTests {
         // Cached fix while offline, then a fresh arrival and permission loss.
         let restart = Travel()
         restart.start()
+        check(restart.status == .cached)
         check(restart.latitude == stockholm.lat && restart.longitude == stockholm.lon)
         restart.locationManager(manager, didFailWithError: NSError(domain: "Offline", code: 1))
         check(restart.latitude == stockholm.lat && !restart.message.isEmpty)
         restart.locationManager(manager, didUpdateLocations: [fix(saigon, -10)])
         check(restart.latitude == saigon.lat && restart.message.isEmpty)
+        check(restart.status == .available)
+        restart.stop()
+        check(restart.status == .off)
+        restart.start()
+        check(restart.status == .cached, "Re-enabled session must confirm a retained fix")
+        restart.locationManager(manager, didUpdateLocations: [fix(saigon, -9)])
+        check(restart.status == .available)
         CLLocationManager.status = .denied
+        check(restart.status == .permissionRequired && !restart.status.permitsSolarTimes, "Suppressed before callback")
         restart.locationManagerDidChangeAuthorization(manager)
         check(restart.latitude == nil && restart.longitude == nil && restart.needsPermission)
         check(UserDefaults.standard.dictionary(forKey: "lastSolarLocation") == nil)
@@ -373,12 +382,14 @@ struct CycleTravelTests {
         manager.onPrompt = { prompts += 1 }
         travel.start()
         travel.refresh()
+        check(travel.status == .permissionPending)
         check(prompts == 1, "Repeated an outstanding permission request")
         for decision in [CLAuthorizationStatus.denied, .restricted] {
             let before = prompts
             CLLocationManager.status = decision
             travel.locationManagerDidChangeAuthorization(manager)
             check(travel.needsPermission == (decision == .denied))
+            check(travel.status == (decision == .denied ? .permissionRequired : .restricted))
             NSApp.isActive = false
             CLLocationManager.status = .notDetermined
             travel.locationManagerDidChangeAuthorization(manager)

@@ -10,7 +10,12 @@ enum RestorationState { case idle, active, restoring, confirmed, failed }
 
 @MainActor
 final class PanelModel: ObservableObject {
-    @Published var enabled = true
+    /// @Published emits before assignment. Deliver each switch change after
+    /// assignment so even consecutive Off and On requests observe both states.
+    @Published var enabled = true {
+        didSet { if enabled != oldValue { onEnabledChange(enabled) } }
+    }
+    var onEnabledChange: (Bool) -> Void = { _ in }
     @Published var restoration: RestorationState = .restoring
 
     var displayLabel: String {
@@ -32,6 +37,9 @@ final class PanelModel: ObservableObject {
         }
     }
 
+    #if !LIFECYCLE_TEST
+        let access = MCPAccess()
+    #endif
     @Published var login = true
     @Published var settingsVisible = false
     @Published var evening = 3400
@@ -40,6 +48,7 @@ final class PanelModel: ObservableObject {
     @Published var kelvin: Int?
     @Published var phase: SolarPhase = .daylight
     @Published var next = ""
+    @Published var sky: SkyLight?
     @Published var sunrise: Date?
     @Published var sunset: Date?
     @Published var message = ""
@@ -51,6 +60,31 @@ final class PanelModel: ObservableObject {
     private func clockTime(_ date: Date) -> String {
         let time = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0)
+    }
+
+    /// Use the same 336 x 175 coordinate space as the artwork. Stable row
+    /// centers keep a changing temperature or a longer place name from
+    /// moving the shadows while the menu is open.
+    struct SkyShadow: ViewModifier {
+        let offset: CGSize
+        let radius: Double
+        let opacity: Double
+
+        init(light: SkyLight?, center: CGPoint) {
+            let sun = light?.sun ?? true
+            let low = 1 - (light?.height ?? 1)
+            let dx = center.x - (light?.x ?? 232)
+            let dy = center.y - (light?.y ?? 28)
+            let distance = max(1, hypot(dx, dy))
+            let reach = (0.77 + 1.75 * low) * (sun ? 1 : 0.5)
+            offset = CGSize(width: reach * dx / distance, height: reach * dy / distance)
+            radius = 1.25 + low
+            opacity = sun ? 0.54 : 0.26
+        }
+
+        func body(content: Content) -> some View {
+            content.shadow(color: .black.opacity(opacity), radius: radius, x: offset.width, y: offset.height)
+        }
     }
 
     @MainActor
@@ -69,11 +103,10 @@ final class PanelModel: ObservableObject {
                         Text("K")
                             .font(.system(size: 21))
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Target \(digits) kelvin")
+                    .accessibilityRepresentation { Text("Target \(digits) kelvin") }
                 } else {
                     Text(model.displayLabel).lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth: 182, alignment: .leading)
+                        .frame(maxWidth: 166, alignment: .leading)
                 }
             }
             .font(.system(size: 37, weight: .regular))
@@ -84,7 +117,7 @@ final class PanelModel: ObservableObject {
                 if model.settingsVisible {
                     settings
                 } else {
-                    hero
+                    hero(contrast: contrast)
                     overview
                 }
             }
@@ -94,17 +127,27 @@ final class PanelModel: ObservableObject {
             .background(Color(nsColor: .windowBackgroundColor))
         }
 
-        private var hero: some View {
-            ArchipelagoScene(phase: model.phase, enabled: model.enabled)
-                .equatable()
-                .frame(width: 336, height: 175)
-                .clipped()
-                .accessibilityHidden(true)
-                .overlay {
-                    LinearGradient(
-                        colors: [.black.opacity(contrast == .increased ? 0.54 : 0.16), .clear],
-                        startPoint: .leading, endPoint: UnitPoint(x: 0.67, y: 0.5))
+        /// Only Increase Contrast needs extra backing behind the labels.
+        /// Keep it within eight points of the text column so the water stays clear.
+        func heroBackground(contrast: ColorSchemeContrast) -> some View {
+            Group {
+                if let sky = model.sky { ArchipelagoScene(light: sky).equatable() } else { Color.clear }
+            }
+            .frame(width: 336, height: 175)
+            .clipped()
+            .accessibilityHidden(true)
+            .overlay(alignment: .topLeading) {
+                if contrast == .increased {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(.black.opacity(0.62))
+                        .frame(width: 182, height: 78)
+                        .padding(9)
                 }
+            }
+        }
+
+        func hero(contrast: ColorSchemeContrast) -> some View {
+            heroBackground(contrast: contrast)
                 .overlay(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
@@ -121,11 +164,11 @@ final class PanelModel: ObservableObject {
                         }
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
-                        .frame(maxWidth: 182, alignment: .leading)
-                        reading
+                        .frame(maxWidth: 166, alignment: .leading)
+                        .modifier(SkyShadow(light: model.sky, center: CGPoint(x: 86, y: 25)))
+                        reading.modifier(SkyShadow(light: model.sky, center: CGPoint(x: 75, y: 57)))
                     }
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
                     .padding(.leading, 17)
                     .padding(.top, 17)
                 }
@@ -230,6 +273,7 @@ final class PanelModel: ObservableObject {
                     .accessibilityLabel("Back to Skymra")
                     .keyboardShortcut(.cancelAction)
                     Spacer()
+                    MCPSavedAccessMenu(access: model.access)
                     Text("Settings")
                         .font(.system(size: 14, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
@@ -250,6 +294,7 @@ final class PanelModel: ObservableObject {
                 .frame(minHeight: 46)
                 feedback
                 Divider()
+                MCPAccessList(access: model.access)
                 Button {
                     NSApp.terminate(nil)
                 } label: {

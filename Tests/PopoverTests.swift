@@ -4,10 +4,13 @@ import SwiftUI
 // Render offscreen without the app delegate, user defaults, location or display helper.
 @main
 struct PopoverTests {
-    // Optional pixel comparison against the original Retina PNGs. Draw both
-    // through SwiftUI so color conversion and downsampling are covered too.
+    // Draw through SwiftUI to cover color conversion and downsampling.
     @MainActor static func pixels(_ image: NSImage, scale: CGFloat) -> Data {
-        let renderer = ImageRenderer(content: Image(nsImage: image).resizable().frame(width: 336, height: 175))
+        pixels(Image(nsImage: image).resizable().frame(width: 336, height: 175), scale: scale)
+    }
+
+    @MainActor static func pixels(_ view: some View, scale: CGFloat) -> Data {
+        let renderer = ImageRenderer(content: view)
         renderer.scale = scale
         let raster = renderer.cgImage!
         let width = raster.width, height = raster.height
@@ -20,13 +23,166 @@ struct PopoverTests {
         return Data(bytes: context.data!, count: width * height * 4)
     }
 
+    /// Compare the actual labels and their shadows with the bare landscape.
+    /// A gradient across the left side would also darken the water.
+    @MainActor static func checkLabels(_ sky: SkyLight, scale: CGFloat) {
+        let model = PanelModel()
+        model.sky = sky
+        model.place = "Stockholm"
+        model.restoration = .idle
+        let view = SkymraPopover(model: model)
+        let scene = pixels(ArchipelagoScene(light: sky).image!, scale: scale)
+        precondition(pixels(view.heroBackground(contrast: .standard), scale: scale) == scene)
+        let normal = pixels(view.hero(contrast: .standard), scale: scale)
+        let accessible = pixels(view.hero(contrast: .increased), scale: scale)
+        let width = Int(336 * scale)
+        let water = Int(124 * scale) * width * 4
+        precondition(normal[water...] == scene[water...] && accessible[water...] == scene[water...])
+        for band in [17..<35, 38..<75] {
+            var bright = 0, dark = 0
+            for y in Int(CGFloat(band.lowerBound) * scale)..<Int(CGFloat(band.upperBound) * scale) {
+                for x in Int(17 * scale)..<Int(160 * scale) {
+                    let i = (y * width + x) * 4
+                    let bare = Int(scene[i]) + Int(scene[i + 1]) + Int(scene[i + 2])
+                    let drawn = Int(normal[i]) + Int(normal[i + 1]) + Int(normal[i + 2])
+                    if drawn > bare + 90 { bright += 1 }
+                    // Moonlight starts dark. Measure relative shadow depth across all channels.
+                    if drawn * 100 < bare * 95 { dark += 1 }
+                }
+            }
+            precondition(bright > 10 && dark > 10, "Missing label or shadow in \(band) at \(scale)x for \(sky)")
+        }
+    }
+
+    /// Increase Contrast must protect the full text area, including the
+    /// longest supported labels, before drawing any glyphs or shadows.
+    @MainActor static func checkContrast(_ sky: SkyLight, scale: CGFloat) {
+        let model = PanelModel()
+        model.sky = sky
+        let renderer = ImageRenderer(content: SkymraPopover(model: model).heroBackground(contrast: .increased))
+        renderer.scale = scale
+        let bitmap = NSBitmapImageRep(cgImage: renderer.cgImage!)
+        func linear(_ c: CGFloat) -> CGFloat {
+            c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        for y in Int(17 * scale)..<Int(75 * scale) {
+            let minimum: CGFloat = y < Int(35 * scale) ? 4.5 : 3
+            for x in Int(17 * scale)..<Int(183 * scale) {
+                let c = bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                let value =
+                    0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent)
+                    + 0.0722 * linear(c.blueComponent)
+                precondition(1.05 / (value + 0.05) >= minimum, "Low contrast at \(x), \(y) for \(sky)")
+            }
+        }
+    }
+
+    /// Isolate the reflection from changes in water color. Its center
+    /// must follow the light even when the light is close to the horizon.
+    @MainActor static func checkReflection(_ sky: SkyLight, archive: [String: String]) {
+        var unlit = archive
+        unlit["drawing"] = archive["drawing"]!.replacingOccurrences(of: "SKY_SHINE", with: "0")
+        func render(_ fields: [String: String]) -> Data {
+            pixels(NSImage(data: sky.artwork(fields)!)!, scale: 2)
+        }
+        let normal = render(archive)
+        let dark = render(unlit)
+        var weight = 0, moment = 0
+        for pixel in (248 * 672)..<(350 * 672) {
+            let delta = abs(Int(normal[pixel * 4]) - Int(dark[pixel * 4]))
+            weight += delta
+            moment += delta * (pixel % 672)
+        }
+        precondition(weight > 0 && abs(Double(moment) / Double(weight) / 2 - sky.x) < 4, "Misaligned reflection")
+    }
+
     @MainActor static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         for enabled in [true, false] {
             let icon = StatusIcon.image(enabled: enabled)
             precondition(icon.isTemplate && icon.size == NSSize(width: 21, height: 21))
         }
+        let noon = ISO8601DateFormatter().date(from: "2026-03-20T12:00:00Z")!
+        func sample(_ lat: Double?, _ lon: Double?, _ time: Date) -> SkyLight {
+            Solar.sky(at: time, latitude: lat, longitude: lon, enabled: true)
+        }
+        for scale: CGFloat in [1, 2] {
+            for hour in [5.5, 9.0, 9.5, 19.25] {
+                let light = sample(0, 0, noon.addingTimeInterval((hour - 12) * 3600))
+                checkLabels(light, scale: scale)
+                checkContrast(light, scale: scale)
+            }
+        }
+        let day = sample(0, 0, noon)
+        let night = sample(0, 180, noon)
+        precondition(day.sun && !night.sun && day.elevation > 85 && night.elevation < -85)
+        let center = CGPoint(x: 75, y: 57)
+        let sunrise = SkyLight(sun: true, progress: 0, elevation: -0.8333, enabled: true)
+        let low = SkyShadow(light: sunrise, center: center)
+        let high = SkyShadow(light: day, center: center)
+        let moon = SkyShadow(light: night, center: center)
+        precondition(low.offset.height < 0 && high.offset.height > 0)
+        precondition(low.offset.width < high.offset.width && high.offset.width < 0)
+        precondition(low.radius > high.radius && moon.opacity < high.opacity)
+        precondition(abs(day.progress - 0.5) < 0.05)
+        precondition(sample(nil, nil, noon) == sample(nil, nil, noon.addingTimeInterval(43200)))
+        for lat in [-90.0, 90] {
+            let polar = sample(lat, 0, noon.addingTimeInterval(86400 * 90))
+            precondition(polar.sun == (lat > 0) && polar.x.isFinite && polar.y.isFinite)
+        }
+        func sky(_ phase: SolarPhase, enabled: Bool) -> SkyLight {
+            switch phase {
+            case .dawn: return SkyLight(sun: true, progress: 0.03, elevation: 2, enabled: enabled)
+            case .daylight: return SkyLight(sun: true, progress: 0.5, elevation: 60, enabled: enabled)
+            case .evening: return SkyLight(sun: false, progress: 0.05, elevation: -6, enabled: enabled)
+            case .night: return SkyLight(sun: false, progress: 0.5, elevation: -30, enabled: enabled)
+            }
+        }
+        // Compare a fixed clear patch of sky, away from the disk and clouds.
+        func luminance(_ light: SkyLight) -> Int {
+            let image = ArchipelagoScene(light: light).image!
+            let data = pixels(image, scale: 2)
+            let offset = (65 * 672 + 84) * 4
+            return data[offset..<offset + 3].reduce(0) { $0 + Int($1) }
+        }
+        let morning = SkyLight(sun: true, progress: 0.35, elevation: 32, enabled: true)
+        let afternoon = SkyLight(sun: true, progress: 0.65, elevation: 32, enabled: true)
+        precondition(luminance(morning) != luminance(afternoon))
+        let noonLight = luminance(day)
+        let blueHour = luminance(sky(.evening, enabled: true))
+        precondition(noonLight > blueHour && blueHour > luminance(night))
+        precondition(luminance(night) > luminance(SkyLight(sun: false, progress: 0.01, elevation: -30, enabled: true)))
+        let url = Bundle.main.url(forResource: "Scenes", withExtension: "lzma")!
+        let data = try NSData(contentsOf: url).decompressed(using: .lzma)
+        let archive = try PropertyListDecoder().decode([String: String].self, from: data as Data)
+        for sun in [true, false] {
+            func midpoint(_ progress: Double) -> Int {
+                luminance(SkyLight(sun: sun, progress: progress, elevation: sun ? 7 : -3, enabled: true))
+            }
+            precondition(abs(midpoint(0.4999) - midpoint(0.5001)) < 6, "Twilight palette changed abruptly")
+            var frames = [Data]()
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let light = SkyLight(sun: sun, progress: t, elevation: sun ? 60 * sin(.pi * t) : -25, enabled: true)
+                checkReflection(light, archive: archive)
+                let frame = ArchipelagoScene(light: light).image!
+                if t == 0.5 { precondition(light.y == 28) }
+                if t == 1 { precondition(light.y + 11 < 92) }
+                frames.append(pixels(frame, scale: 2))
+                if let folder = ProcessInfo.processInfo.environment["SKYMRA_PREVIEW"] {
+                    let rep = NSBitmapImageRep(data: frame.tiffRepresentation!)!
+                    try rep.representation(using: .png, properties: [:])!.write(
+                        to: URL(fileURLWithPath: folder + "/sky-\(sun)-\(t).png"))
+                }
+            }
+            for pair in zip(frames, frames.dropFirst()) {
+                // Both sky and water must respond to a change in light.
+                let row = 672 * 4
+                precondition(pair.0[40 * row..<218 * row] != pair.1[40 * row..<218 * row])
+                precondition(pair.0[250 * row..<310 * row] != pair.1[250 * row..<310 * row])
+            }
+        }
         let model = PanelModel()
+        model.sky = day
         for state in [RestorationState.restoring, .failed, .idle, .confirmed] {
             model.enabled = false
             model.restoration = state
@@ -63,19 +219,14 @@ struct PopoverTests {
             for enabled in [true, false] {
                 model.enabled = enabled
                 let name = "Archipelago-" + phase.rawValue + (enabled ? "" : "-Off")
-                let scene = ArchipelagoScene(phase: phase, enabled: enabled)
+                let snapshot = sky(phase, enabled: enabled)
+                model.sky = snapshot
+                let scene = ArchipelagoScene(light: snapshot)
                 guard let image = scene.image else { fatalError("Missing artwork for " + name) }
                 precondition(scene.image === image, "Cache miss for " + name)
                 precondition(image.size == NSSize(width: 672, height: 350))
                 let retina = pixels(image, scale: 2)
                 precondition(distinct.insert(retina).inserted, "Duplicate artwork for " + name)
-                if let path = ProcessInfo.processInfo.environment["SKYMRA_REFERENCE_ART"] {
-                    let url = URL(fileURLWithPath: path).appendingPathComponent(name + ".png")
-                    guard let reference = NSImage(contentsOf: url) else { fatalError("Missing " + url.path) }
-                    precondition(retina == pixels(reference, scale: 2), "Retina pixels changed for " + name)
-                    precondition(
-                        pixels(image, scale: 1) == pixels(reference, scale: 1), "1x pixels changed for " + name)
-                }
                 let view = NSHostingView(rootView: SkymraPopover(model: model))
                 let size = view.fittingSize
                 precondition(size.width == 336 && (260...330).contains(size.height))
@@ -98,7 +249,50 @@ struct PopoverTests {
         }
         model.settingsVisible = true
         let settings = NSHostingView(rootView: SkymraPopover(model: model))
-        precondition(settings.fittingSize.width == 336 && settings.fittingSize.height >= 200)
+        let emptySize = settings.fittingSize
+        precondition(emptySize.width == 336 && emptySize.height >= 200)
+        let identity = ClientIdentity(team: "DEMO", identifier: "org.example.Client", name: "Example client")
+        for verified in [true, false] {
+            let peer = MenuPeer(pid: getpid(), token: Data([verified ? 1 : 2]))
+            let request = MCPAccess.Request(peer: peer, identity: verified ? identity : nil)
+            var denied = false
+            let question = NSHostingView(rootView: AccessQuestion(request: request) { denied = $0 == .deny })
+            let size = question.fittingSize
+            precondition(size.width == 404 && size.height >= 180)
+            let dialog = NSPanel(
+                contentRect: NSRect(origin: .zero, size: size), styleMask: .titled, backing: .buffered, defer: false)
+            dialog.contentView = question
+            question.layoutSubtreeIfNeeded()
+            let escape = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: dialog.windowNumber, context: nil, characters: "\u{1B}",
+                charactersIgnoringModifiers: "\u{1B}",
+                isARepeat: false, keyCode: 53)!
+            precondition(question.performKeyEquivalent(with: escape) && denied, "Escape denies access")
+        }
+        // Keep one settings view open throughout. Changes in the nested
+        // access model must resize it without closing and reopening the menu.
+        func settingsSize() -> NSSize {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            return settings.fittingSize
+        }
+        let peer = MenuPeer(pid: getpid(), token: Data([3]))
+        model.access.configure(saved: [identity]) { _ in }
+        precondition(settingsSize() == emptySize)
+        precondition(model.access.refusal(for: peer, identity: identity) == nil)
+        let connected = settingsSize()
+        precondition(connected.width == 336 && connected.height > emptySize.height)
+        model.access.disconnect(peer.token)
+        precondition(settingsSize() == emptySize)
+        model.access.revoke(identity.key)
+        precondition(model.access.clients.isEmpty && settingsSize() == emptySize)
+        precondition(model.access.refusal(for: peer, identity: nil) == .pending)
+        precondition(settingsSize() == emptySize)
+        model.access.decide(.once, request: model.access.pending!)
+        precondition(settingsSize() == connected)
+        model.access.revoke(model.access.clients[0].id)
+        precondition(settingsSize() == emptySize)
+        model.access.disconnect(peer.token)
         print("PASS  Archipelago scenes, muted states, settings layout and menu bar icons.")
     }
 }
