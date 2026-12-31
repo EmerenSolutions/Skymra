@@ -5,18 +5,29 @@ import Foundation
 /// current installation fails. Settings can override it explicitly.
 struct UpdatePolicy {
     let defaults: UserDefaults
+    let domain: String
     private let threshold = "automaticInstallAfterBuild"
     private let seen = "updateChoiceShown"
 
+    /// Ignore launch arguments, registered defaults and malformed values.
+    /// Only an explicit preference in this app's persistent domain counts.
+    private var afterBuild: Int? {
+        guard let number = defaults.persistentDomain(forName: domain)?[threshold] as? NSNumber,
+            CFGetTypeID(number) != CFBooleanGetTypeID(), let build = Int(number.stringValue), build >= 0
+        else { return nil }
+        return build
+    }
+
     var automatic: Bool {
-        get { defaults.object(forKey: threshold) is Int }
+        get { afterBuild != nil }
         nonmutating set {
             if newValue { defaults.set(0, forKey: threshold) } else { defaults.removeObject(forKey: threshold) }
         }
     }
 
     func installWithoutPrompt(build: Int, manual: Bool, checks: Bool) -> Bool {
-        checks && !manual && automatic && build > defaults.integer(forKey: threshold)
+        guard checks, !manual, let afterBuild else { return false }
+        return build > afterBuild
     }
 
     func beginPrompt() -> Bool {

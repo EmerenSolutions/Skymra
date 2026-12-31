@@ -7,14 +7,20 @@ struct UpdateTests {
         let name = "test.skymra." + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
-        let policy = UpdatePolicy(defaults: defaults)
+        let policy = UpdatePolicy(defaults: defaults, domain: name)
+        defaults.register(defaults: ["automaticInstallAfterBuild": 0])
+        precondition(!policy.automatic)
+        for invalid in [true, -1, "0"] as [Any] {
+            defaults.set(invalid, forKey: "automaticInstallAfterBuild")
+            precondition(!policy.automatic)
+        }
         precondition(!policy.automatic && policy.beginPrompt())
         policy.confirm(build: 47, install: false, optedIn: true)
         precondition(!policy.automatic && !policy.beginPrompt())
         defaults.removePersistentDomain(forName: name)
         precondition(policy.beginPrompt())
         policy.confirm(build: 47, install: true, optedIn: true)
-        let next = UpdatePolicy(defaults: UserDefaults(suiteName: name)!)
+        let next = UpdatePolicy(defaults: UserDefaults(suiteName: name)!, domain: name)
         precondition(next.automatic && !next.beginPrompt())
         precondition(!next.installWithoutPrompt(build: 47, manual: false, checks: true))
         precondition(!next.installWithoutPrompt(build: 48, manual: true, checks: true))

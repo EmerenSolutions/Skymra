@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+#if SKYMRA_UPDATES
+    import Sparkle
+#endif
 
 // Render offscreen without the app delegate, user defaults, location or display helper.
 @main
@@ -98,6 +101,17 @@ struct PopoverTests {
 
     @MainActor static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        #if SKYMRA_UPDATES
+            precondition(UpdateHandoff.refusal(for: .installing) == .skip)
+            precondition(UpdateHandoff.refusal(for: .downloaded) == .skip)
+            precondition(UpdateHandoff.refusal(for: .notDownloaded) == .dismiss)
+            var count = 0
+            var handoff = UpdateHandoff(resume: { count += 1 })
+            precondition(handoff.authorized)
+            handoff.interrupt()
+            handoff.interrupt()
+            precondition(count == 1 && !handoff.authorized)
+        #endif
         for enabled in [true, false] {
             let icon = StatusIcon.image(enabled: enabled)
             precondition(icon.isTemplate && icon.size == NSSize(width: 21, height: 21))

@@ -2,6 +2,25 @@
     import Sparkle
     import SwiftUI
 
+    /// Consume the resume action once even when an error and the end of
+    /// the update cycle both report the same interruption.
+    @MainActor
+    struct UpdateHandoff {
+        var resume: (() -> Void)?
+        var authorized: Bool { resume != nil }
+
+        mutating func interrupt() {
+            let action = resume
+            resume = nil
+            action?()
+        }
+
+        /// Dismissing an installation in progress would install on quit.
+        static func refusal(for stage: SPUUserUpdateStage) -> SPUUserUpdateChoice {
+            stage == .notDownloaded ? .dismiss : .skip
+        }
+    }
+
     struct UpdateSettings: View {
         @ObservedObject var driver: UpdateDriver
         var body: some View {
@@ -22,13 +41,13 @@
     /// decision until both consent and display restoration are confirmed.
     @MainActor
     final class UpdateDriver: SPUStandardUserDriver, SPUUpdaterDelegate, ObservableObject {
-        private let policy = UpdatePolicy(defaults: .standard)
+        private let policy = UpdatePolicy(defaults: .standard, domain: Bundle.main.bundleIdentifier ?? "")
         private lazy var updater = SPUUpdater(
             hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
         private var prepare: ((@escaping (Bool) -> Void) -> Void)?
         private var resume: (() -> Void)?
         private var download: Task<Void, Never>?
-        private var authorized = false
+        private var handoff = UpdateHandoff()
         private var manual = false
         @Published var status = "Update checks contact GitHub."
         @Published var busy = false
@@ -73,11 +92,16 @@
             super.dismissUpdateInstallation()
             manual = state.userInitiated
             busy = true
+            guard state.stage == .notDownloaded else {
+                status = "Interrupted update canceled. Check again to retry."
+                reply(UpdateHandoff.refusal(for: state.stage))
+                return
+            }
             let info = Bundle.main.infoDictionary ?? [:]
             let version = item.displayVersionString
             let path =
                 "https://github.com/EmerenSolutions/Skymra/releases/download/v\(version)/Skymra-\(version)-arm64.zip"
-            guard manual || checks, state.stage == .notDownloaded, item.signingValidationStatus == .succeeded,
+            guard manual || checks, item.signingValidationStatus == .succeeded,
                 !item.isInformationOnlyUpdate, !item.isDeltaUpdate, item.channel == nil,
                 let url = item.fileURL, url.absoluteString == path,
                 let build = Int(item.versionString), let local = info["CFBundleVersion"] as? String,
@@ -142,7 +166,7 @@
                     deferUpdate(reply)
                     return
                 }
-                authorized = true
+                handoff.resume = resume
                 status = "Installing Skymra \(version)…"
                 reply(.install)
             }
@@ -154,14 +178,27 @@
         }
 
         override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-            reply(authorized ? .install : .skip)
+            reply(handoff.authorized ? .install : .skip)
+        }
+
+        override func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+            guard handoff.authorized else {
+                super.showUpdaterError(error, acknowledgement: acknowledgement)
+                return
+            }
+            // Do not leave warmth suspended behind an unattended modal alert.
+            status = "Installation interrupted. Try again later."
+            handoff.interrupt()
+            acknowledgement()
         }
 
         func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
             download?.cancel()
             download = nil
-            if authorized { resume?(); status = "Installation interrupted." }
-            authorized = false
+            if handoff.authorized {
+                status = "Installation interrupted."
+                handoff.interrupt()
+            }
             busy = false
             manual = false
         }
