@@ -77,7 +77,9 @@ Check status without changing the screen.
 /Applications/Skymra.app/Contents/MacOS/Skymra --status
 ```
 
-If warmth remains after quitting, retry recovery with Skymra closed.
+## Restore your display
+
+If warmth remains after quitting, keep Skymra installed and leave `~/Library/Application Support/Skymra/Display.json` in place. Run this command with Skymra closed. If you installed in your home folder, use `~/Applications` instead of `/Applications`.
 
 ```sh
 /Applications/Skymra.app/Contents/MacOS/Skymra --restore
