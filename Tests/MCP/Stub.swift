@@ -24,7 +24,7 @@ enum Engine {
 }
 
 struct UpdateHealth {
-    let status = "offline"
+    let verification = "pending"
 }
 
 /// No display, location or preference adapters are linked into this fixture.
@@ -33,7 +33,11 @@ final class SkymraController: NSObject {
     var enabled = false
     func menuTool(_ name: String, _ args: MCP.Object) -> MCP.Object? {
         guard MCP.valid(name, args) else { return nil }
-        if let next = args["enabled"] as? Bool { enabled = next }
+        if name == MCP.diagnostics { return ["display": "idle"] }
+        if name == MCP.settings {
+            if let next = args["enabled"] as? Bool { enabled = next }
+            return ["requested": args]
+        }
         return ["enabled": enabled]
     }
 

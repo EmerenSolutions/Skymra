@@ -298,10 +298,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             return ["requested": args]
         }
         refreshLoginStatus()
-        var result: MCP.Object = [
-            "enabled": model.enabled, "login": model.login,
-            "evening": model.evening, "night": model.night, "display": String(describing: display.restoration),
-        ]
+        var result: MCP.Object = ["display": String(describing: display.restoration)]
         if name == MCP.diagnostics {
             // File errors can include personal paths. Keep details in the local UI.
             result["controllerError"] = !display.issue.isEmpty
@@ -310,6 +307,10 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             result["loginRequestFailed"] = failedLoginRequest != nil
             return result
         }
+        result["enabled"] = model.enabled
+        result["login"] = model.login
+        result["evening"] = model.evening
+        result["night"] = model.night
         let clock = ISO8601DateFormatter()
         clock.timeZone = .current
         let location = model.enabled ? travel.status : .off

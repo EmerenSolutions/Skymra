@@ -19,7 +19,7 @@ enum MenuBridge {
                 StatusProbe.append(to: &reply)
             } else if name == MCP.diagnostics {
                 reply["recoveryFilePresent"] = FileManager.default.fileExists(atPath: Engine.journal.path)
-                reply["displayCheck"] = UpdateHealth().status
+                reply["displayCheck"] = UpdateHealth().verification
                 reply["conflict"] = Engine.disputed
             }
             return reply

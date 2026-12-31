@@ -126,15 +126,15 @@ with tempfile.TemporaryDirectory() as tmp:
         call("settings", {"enabled": True}, unavailable=True)
         with menu(first):
             assert call("status") == dict(enabled=False, brightnessPercent=42, nightShift=False, trueTone=True)
-            assert call("settings", {"enabled": True}) == dict(enabled=True)
-            assert call("diagnostics") == dict(enabled=True, recoveryFilePresent=False,
-                                               displayCheck="offline", conflict=True)
+            assert call("settings", {"enabled": True}) == {"requested": {"enabled": True}}
+            assert call("diagnostics") == dict(display="idle", recoveryFilePresent=False,
+                                               displayCheck="pending", conflict=True)
             assert not other("status")["enabled"]
             assert call("status")["enabled"]
             with client(first, "--blocked") as slow:
                 for _ in range(2):
                     assert slow("status") == dict(enabled=True, brightnessPercent=None, nightShift=None, trueTone=None)
-                assert slow("settings", {"enabled": False}) == dict(enabled=False)
+                assert slow("settings", {"enabled": False}) == {"requested": {"enabled": False}}
                 assert not call("status")["enabled"]
             call("settings", {"enabled": True})
         call("status", unavailable=True)

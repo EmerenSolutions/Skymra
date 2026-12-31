@@ -303,6 +303,11 @@ struct Scenarios {
         expect(
             status["locationStatus"] as? String == "available" && status["targetKelvin"] as? Int == 1900
                 && status["sunrise"] is String && status["sunset"] is String, "menu tool exposes current schedule")
+        expect(
+            Set(status.keys) == [
+                "enabled", "login", "evening", "night", "display", "locationStatus", "phase",
+                "sunrise", "sunset", "targetKelvin",
+            ], "menu status contains only documented fields")
         let json = String(decoding: MCP.encode(status)!, as: UTF8.self)
         expect(
             !json.contains("Test location") && !json.contains("latitude") && !json.contains("longitude"),
@@ -734,6 +739,11 @@ struct Scenarios {
         system(NSApplication.didChangeScreenParametersNotification)
         until { Fixture.commands.last == "off" }
         let diagnostics = app.menuTool(MCP.diagnostics, [:])!
+        expect(
+            Set(diagnostics.keys) == [
+                "display", "controllerError", "warning", "loginNeedsApproval", "loginRequestFailed",
+            ],
+            "diagnostics omit preferences, location and error text")
         expect(
             diagnostics["controllerError"] as? Bool == true
                 && !String(decoding: MCP.encode(diagnostics)!, as: UTF8.self).contains("Fixture"),
