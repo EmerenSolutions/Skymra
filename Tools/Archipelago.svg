@@ -58,7 +58,7 @@
   <path fill="var(--glint)" opacity=".69" d="M78 123l123 .3-17 .8-12-.2-6 .4-25-.4-20 .4ZM109 126l44-.4-3 .8H98zm58 2 23-.3-6 .9h-10zm-47 4 21-.6-5 .9zm-53 5 35-.7 9 .6-22 .2zm41 7 16-1 14 1z"/>
   <g transform="translate(SKY_X 124) scale(1 SKY_STRETCH) translate(0 -124)" opacity="SKY_SHINE">
   <path transform="translate(-182 0)" opacity="SKY_SUN" fill="var(--light)" d="M175 124h17l-15 1.3zm-4 2.6 19-.6-5 1h-9zm4 2.4 15-.5-2 .9-9 .7zm-9 3 19-1 2 1-7 .6zm12 2.5 14 .4-9 .8zm-6 3 12-.6-2 1.2h-12zm6 4.5 15-.7-5 1.4zm-10 5 15-.5-4 1.4z"/>
-  <path transform="translate(-218 0)" opacity="SKY_MOON" fill="var(--glint)" d="M211 134h14l-2 .7h-13zm3 3 6-.5 9 .4-11 .7zm-7 4 19-.9-8 1.4zm7 3 9 .1-5 .8zM207 148l19-.7-5 1.3-9 .2zM216 151l11 .2-8 .8z"/>
+  <path transform="translate(-218 0)" opacity="SKY_MOON" fill="var(--silver)" d="M211 134h14l-2 .7h-13zm3 3 6-.5 9 .4-11 .7zm-7 4 19-.9-8 1.4zm7 3 9 .1-5 .8zM207 148l19-.7-5 1.3-9 .2zM216 151l11 .2-8 .8zM204 155l22-.6-5 1.2-11 .2zM216 159l13-.4-8 1.1z"/>
   </g>
   <path fill="var(--sea)" opacity=".62" d="M0 127l119 .3-4 1.1-20 .6 5 1-25 1 10 1-45 3 10 2-16 2-34-.5ZM336 133l-117-1-29 1 16 1.4-9 .6 29 1-5 1 17 .4 17 2.6-16 1 27 1-10 2 27 2-7 2 60 5Z"/>
   <path fill="var(--ink)" opacity=".46" d="M219 154l39-.8 10 .8-14 .2zm-129-3 20-.8 11 .8zm54-14 19-.6-3 .8zm15 12 32-.7-5 1-11-.2zm32 12 27-.8 7 .9-21 .1zM92 162l53-.8-7 1-26 .5zm-37-23 27-.8-7 1zm173 6 24-.6-5 .8z"/>

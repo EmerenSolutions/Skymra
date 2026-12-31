@@ -62,9 +62,15 @@ extension SkyLight {
         for key in ["middle", "bay", "sea", "trim", "needles"] {
             colors[key] = colors[key]?.blend(Ink(0x91b8ef), 0.13 * moon)
         }
-        let overhead = ramp(14, 55)
+        // Cool morning haze gives way to clearer overhead light, then
+        // warm reflected light as the sun crosses the western sky.
+        let overhead = ramp(16, 44)
+        let side = (progress - 0.5) * 2
+        let tint = side < 0 ? Ink(0x82c9ee) : Ink(0xffc880)
+        let sideLight = day * min(0.22, abs(side) * 0.40)
+        colors["silver"] = Ink(0xb8cce0).blend(Ink(0xf1f8ff), moon)
         for key in ["zenith", "middle", "bay", "sea", "foliage"] {
-            colors[key] = colors[key]?.blend(Ink(0xb1e3f6), 0.22 * overhead)
+            colors[key] = colors[key]?.blend(Ink(0xb1e3f6), 0.29 * overhead).blend(tint, sideLight)
         }
         // Side light travels from the gable to the wall across the bay.
         let amount = sun ? 0.08 + 0.19 * low : 0.08 * moon
@@ -85,7 +91,7 @@ extension SkyLight {
             "SKY_RADIUS": sun ? 45 + 49 * low : 31 + 15 * low,
             "SKY_DISK": 10 + 2.8 * low, "SKY_GLOW": sun ? 0.26 + 0.54 * low : 0.21 + 0.15 * low,
             "SKY_STRETCH": 1.03 + 0.50 * low, "SKY_WINDOWS": window,
-            "SKY_SHINE": sun ? 0.60 + 0.39 * low : 0.56 + 0.38 * moon,
+            "SKY_SHINE": sun ? 0.60 + 0.39 * low : 0.64 + 0.36 * moon,
         ]
         for (key, value) in values {
             svg = svg.replacingOccurrences(of: key, with: String(value))
