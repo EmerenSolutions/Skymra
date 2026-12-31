@@ -1,6 +1,7 @@
 #if SKYMRA_UPDATES
+    import AppKit
+    import Combine
     import Sparkle
-    import SwiftUI
 
     /// Consume the resume action once even when an error and the end of
     /// the update cycle both report the same interruption.
@@ -18,31 +19,6 @@
         /// Dismissing an installation in progress would install on quit.
         static func refusal(for stage: SPUUserUpdateStage) -> SPUUserUpdateChoice {
             stage == .notDownloaded ? .dismiss : .skip
-        }
-    }
-
-    struct UpdateSettings: View {
-        @ObservedObject var driver: UpdateDriver
-
-        static func versionLabel(_ info: [String: Any]) -> String {
-            guard let version = info["CFBundleShortVersionString"] as? String else { return "Development build" }
-            return "Version \(version)"
-        }
-
-        var body: some View {
-            SettingsSwitch(title: "Check for updates automatically", isOn: $driver.checks)
-            SettingsSwitch(title: "Install updates automatically", isOn: $driver.automatic)
-                .disabled(!driver.checks)
-            VStack(alignment: .leading, spacing: 8) {
-                Button("Check for Updates…") { driver.check() }
-                    .disabled(driver.busy)
-                Text(Self.versionLabel(Bundle.main.infoDictionary ?? [:]))
-                    .font(.caption).foregroundStyle(.secondary)
-                if let status = driver.status {
-                    Text(status).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 6)
         }
     }
 

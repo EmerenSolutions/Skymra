@@ -7,11 +7,16 @@ enum TestClock {
 
 final class UserDefaults {
     static let standard = UserDefaults()
+    /// Model one isolated app domain. Registered defaults never count as
+    /// persisted consent to install updates.
+    private var registered: [String: Any] = [:]
     private var values: [String: Any] = [:]
-    func register(defaults: [String: Any]) { values.merge(defaults) { current, _ in current } }
-    func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
-    func integer(forKey key: String) -> Int { values[key] as? Int ?? 0 }
+    func register(defaults: [String: Any]) { registered.merge(defaults) { _, new in new } }
+    func bool(forKey key: String) -> Bool { (values[key] ?? registered[key]) as? Bool ?? false }
+    func integer(forKey key: String) -> Int { (values[key] ?? registered[key]) as? Int ?? 0 }
     func set(_ value: Any, forKey key: String) { values[key] = value }
+    func removeObject(forKey key: String) { values[key] = nil }
+    func persistentDomain(forName name: String) -> [String: Any]? { values }
 }
 
 final class SMAppService {
@@ -92,7 +97,7 @@ protocol NSPopoverDelegate: AnyObject {}
 let NSApp = NSApplication()
 struct NSApplication {
     static let didChangeScreenParametersNotification = Notification.Name("test.screens")
-    func activate(ignoringOtherApps: Bool) {}
+    func activate(ignoringOtherApps: Bool = false) {}
 }
 final class NSStatusBar {
     static let system = NSStatusBar()
