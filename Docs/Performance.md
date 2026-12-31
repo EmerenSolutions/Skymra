@@ -4,6 +4,10 @@ Skymra runs two processes. The menu app calculates the schedule and the engine c
 
 ## Skymra 1.1.0
 
+The verified [1.1.0 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.1.0) is 979,282 bytes compressed. The extracted app contains 1,313,751 bytes of regular files.
+
+On an M5 Pro MacBook Pro running macOS 27.3.1, the installed build 46 resumed the evening fade after a physical lid close and reopen. Off and Quit restored the saved display settings and software white point. Across three 12-second samples during the evening fade, median combined CPU use was 0.0372% of one core. The median peak footprint was 24.64 MiB, with three interrupt wakeups and zero disk bytes written per sample. The simulation below excludes the full menu UI and hardware services, so its memory figures are lower.
+
 On macOS 27.3.1, the 1.0.3 and 1.1.0 menu and engine sources ran side by side with simulated display and location services. These are medians of three 12-second windows per workload.
 
 | Phase | Version | CPU seconds | Peak MiB | Interrupt wakeups | Bytes written |
