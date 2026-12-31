@@ -4,11 +4,11 @@
 
 Skymra gradually warms your Mac’s display around sunset and gently fades back to your original colors around sunrise. The amber deepens through the evening, and the schedule follows you as you travel.
 
-**Free forever** · [Open source (MIT)](LICENSE) · [About 1.3 MB installed](Docs/Performance.md)
+**Free forever** · [Open source (MIT)](LICENSE) · [About 2.7 MB installed](Docs/Performance.md)
 
 **Light on CPU.** Skymra calculates sunrise and sunset on your Mac and schedules its next display update with a one-time timer. It pauses those updates when you switch it off.
 
-**[Download Skymra 1.1.0 (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v1.1.0/Skymra-1.1.0-arm64.zip)** · [SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/download/v1.1.0/Skymra-1.1.0-arm64.zip.sha256) · [Release notes](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.1.0)
+**[Download Skymra 1.2.0 (ZIP)](https://github.com/EmerenSolutions/Skymra/releases/download/v1.2.0/Skymra-1.2.0-arm64.zip)** · [SHA-256 checksum](https://github.com/EmerenSolutions/Skymra/releases/download/v1.2.0/Skymra-1.2.0-arm64.zip.sha256) · [Release notes](https://github.com/EmerenSolutions/Skymra/releases/tag/v1.2.0)
 
 For Apple silicon Macs with macOS 27.x. Signed with Developer ID and notarized by Apple.
 
@@ -31,7 +31,7 @@ Skymra uses Apple's private CoreBrightness framework to control Night Shift and 
 ## Install Skymra
 
 1. Quit other display color apps. In **System Settings > Displays > Night Shift**, set the schedule to **Off** and disable any manual override.
-2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v1.1.0/Skymra-1.1.0-arm64.zip), double-click it and drag **Skymra** into **Applications**.
+2. [Download the ZIP](https://github.com/EmerenSolutions/Skymra/releases/download/v1.2.0/Skymra-1.2.0-arm64.zip), double-click it and drag **Skymra** into **Applications**.
 3. Open **Skymra** and allow approximate location so it can calculate sunrise and sunset. Look for the sun over water in the menu bar.
 
 If the location prompt does not appear, check **System Settings > Privacy & Security > Location Services**.
@@ -64,13 +64,13 @@ Skymra uses Core Location and keeps one fix locally, rounded to 0.1 degrees, wit
 
 ## Updates and recovery
 
-The upcoming 1.2.0 distribution adds **Check for Updates…** in Settings. Users of 1.1.0 and earlier need one manual upgrade. Normal source builds stay offline for updates.
+Starting with 1.2.0, choose **Check for Updates…** in Settings. Users of 1.1.0 and earlier need one manual upgrade. Normal source builds stay offline for updates.
 
 The menu app checks GitHub daily by default. GitHub receives normal network request information, including the IP address and app version. Update checks send no location, display settings, MCP authorizations or system profile. Turn off **Check for updates automatically** for manual checks only.
 
 Skymra downloads and verifies a stable release before showing its notes. **Later** or dismissal leaves installation off and allows another prompt on the next check. **Install and Restart** requires a confirmed display restore and helper exit. Sparkle downloads and verifies the ZIP again for installation. The first prompt offers an unchecked option to install future releases automatically. It takes effect only with **Install and Restart**. Change it anytime in Settings. Manual checks always ask.
 
-Quit Skymra from the gear menu before updating. Wait for the original colors to return. Get the new ZIP from [Releases](https://github.com/EmerenSolutions/Skymra/releases), unzip it and replace the app in Applications. For source builds, run `git pull --ff-only` and repeat the source installation with the same signing method.
+For a manual upgrade, quit Skymra from the gear menu and wait for the original colors to return. Get the new ZIP from [Releases](https://github.com/EmerenSolutions/Skymra/releases), unzip it and replace the app in Applications. Restart any connected MCP clients. For source builds, run `git pull --ff-only` and repeat the source installation with the same signing method.
 
 To uninstall, disable **Open at login**, quit, confirm that your colors are back to normal and move Skymra from its Applications folder to Trash.
 
@@ -110,7 +110,7 @@ SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" ./install.sh
 
 ## Development
 
-For the exact source of the download, use [v1.1.0](https://github.com/EmerenSolutions/Skymra/tree/v1.1.0). The main branch may include changes for upcoming releases.
+For the exact source of the download, use [v1.2.0](https://github.com/EmerenSolutions/Skymra/tree/v1.2.0). The main branch may include changes for upcoming releases.
 
 See [Contributing](CONTRIBUTING.md) for setup and pull requests, [Performance](Docs/Performance.md) for measurements and [AGENTS.md](AGENTS.md) for engineering guidance.
 
