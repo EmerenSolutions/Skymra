@@ -657,6 +657,20 @@ struct Scenarios {
         expect(model.restoration == .active && model.kelvin == warm, "re-enable resumes after restoration")
         expect(Fixture.commands.suffix(2) == ["off", "5317.724"], "wake while disabling cannot bypass smoothing")
 
+        // Two clients can submit changes before the next main run-loop turn.
+        Fixture.reply("DELAY")
+        let rapidStart = Fixture.commands.count
+        _ = app.menuTool(MCP.settings, ["enabled": false])
+        expect(!travel.running && app.pendingTimer == nil, "Off stops location and scheduling before returning")
+        _ = app.menuTool(MCP.settings, ["enabled": true])
+        until { Fixture.commands.count > rapidStart }
+        expect(
+            Fixture.commands.dropFirst(rapidStart) == ["off"] && model.restoration == .restoring,
+            "same-turn enable cannot skip restoration")
+        try! Data().write(to: Fixture.release)
+        until { model.kelvin == warm && Fixture.commands.last == "5317.724" }
+        expect(Fixture.commands.dropFirst(rapidStart) == ["off", "5317.724"], "resume only after verified Off")
+
         // The safety timer still runs in continuous daylight or darkness.
         // Its internal deadline must never become a moving label in the menu.
         travel.latitude = 69.6

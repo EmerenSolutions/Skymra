@@ -10,7 +10,12 @@ enum RestorationState { case idle, active, restoring, confirmed, failed }
 
 @MainActor
 final class PanelModel: ObservableObject {
-    @Published var enabled = true
+    /// @Published emits before assignment. Deliver each switch change after
+    /// assignment so even consecutive Off and On requests observe both states.
+    @Published var enabled = true {
+        didSet { if enabled != oldValue { onEnabledChange(enabled) } }
+    }
+    var onEnabledChange: (Bool) -> Void = { _ in }
     @Published var restoration: RestorationState = .restoring
 
     var displayLabel: String {

@@ -61,8 +61,8 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         popover.behavior = .transient
         popover.delegate = self
         popover.animates = false
-        model.$enabled.dropFirst().removeDuplicates().receive(on: RunLoop.main).sink { [weak self] value in
-            guard let self else { return }
+        model.onEnabledChange = { [weak self] value in
+            guard let self, !self.shutdown else { return }
             self.defaults.set(value, forKey: "enabled")
             if value {
                 self.display.retry()
@@ -71,7 +71,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
                 self.travel.stop()
             }
             self.update()
-        }.store(in: &subscriptions)
+        }
         model.$login.dropFirst().removeDuplicates().sink { [weak self] on in
             guard let self, !self.reflectingLoginStatus else { return }
             // Submit the user action immediately, even when Quit follows it.
