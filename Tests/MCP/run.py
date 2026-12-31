@@ -22,7 +22,8 @@ def bundle(folder, executable=None):
     else:
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
                         "Sources/MCP.swift", "Sources/MenuBridge.swift", "Sources/StatusProbe.swift",
-                        "Tests/MCP/Stub.swift", "-o", binary], check=True)
+                        "Sources/ClientIdentity.swift", "Sources/MCPAccess.swift",
+                        "Tests/MCP/AccessTests.swift", "Tests/MCP/Stub.swift", "-o", binary], check=True)
     subprocess.run(["codesign", "--force", "--options", "runtime", "-s", "-", root.parent], check=True)
     return binary
 
@@ -35,13 +36,14 @@ def read(process):
 
 
 @contextmanager
-def menu(binary):
-    with subprocess.Popen([binary], stdout=subprocess.PIPE, text=True) as app:
+def menu(binary, *flags):
+    with subprocess.Popen([binary, *flags], stdout=subprocess.PIPE, text=True) as app:
         try:
             assert read(app) == "ready"
-            yield
+            yield app
         finally:
-            app.terminate()
+            if app.poll() is None:
+                app.terminate()
             app.wait(timeout=5)
 
 
@@ -78,8 +80,8 @@ def client(binary, *flags):
         def call(name, args=None, *, unavailable=False):
             result = ask(tool(name, args or {}, 1))["result"]
             assert result["isError"] == unavailable, result
-            if not unavailable:
-                return json.loads(result["content"][0]["text"])
+            value = result["content"][0]["text"]
+            return value if unavailable else json.loads(value)
 
         try:
             assert ask(tool("settings", {"enabled": True}, "early"))["error"]["code"] == -32002
@@ -87,7 +89,7 @@ def client(binary, *flags):
             assert ask(initialize(version))["result"]["protocolVersion"] == version
             send(message("notifications/initialized"))
             tools = ask(message("tools/list", {}, 2))["result"]["tools"]
-            assert {t["name"] for t in tools} == {"skymra_status", "skymra_diagnostics", "skymra_settings"}
+            assert {t["name"] for t in tools} == {"skymra_status", "skymra_diagnostics", "skymra_settings", "skymra_action"}
             send(tool("settings", dict(enabled=True), None))
             yield call
             child.stdin.close()
@@ -106,11 +108,13 @@ def check_protocol(binary):
     lines = [initialize("2025-03-26"), message("notifications/initialized")]
     lines += [tool("settings", patch, i + 1) for i, patch in enumerate(invalid)]
     ping = message("ping", {}, "boundary")
+    lines += [tool("action", args, 400 + i) for i, args in enumerate(
+        [{}, {"action": "approve"}, {"action": "quit", "login": False}])]
     lines += [ping.ljust(65536), ping.ljust(65537), "{", message("ping", {}, "end")]
     process = subprocess.run([binary, "--mcp"], input="\n".join(lines) + "\n",
                              capture_output=True, text=True, timeout=8, check=True)
     results = [json.loads(line) for line in process.stdout.splitlines()]
-    assert len(results) == len(invalid) + 5
+    assert len(results) == len(invalid) + 8
     assert results[0]["result"]["protocolVersion"] == "2025-11-25"
     assert all(row["error"]["code"] == -32602 for row in results[1:-4])
     assert results[-4]["result"] == {} and results[-4]["id"] == "boundary"
@@ -122,9 +126,15 @@ with tempfile.TemporaryDirectory() as tmp:
     first = bundle(Path(tmp) / "first")
     second = bundle(Path(tmp) / "second", first)
     check_protocol(first)
+    with menu(first, "--deny"), client(first) as denied:
+        for name, args in [("status", {}), ("diagnostics", {}), ("settings", {"enabled": True}), ("action", {"action": "quit"})]:
+            assert "denied" in denied(name, args, unavailable=True)
+    with menu(first, "--pending"), client(first) as pending:
+        assert "approval" in pending("settings", {"enabled": True}, unavailable=True)
     with client(first) as call, menu(second), client(second) as other:
         call("settings", {"enabled": True}, unavailable=True)
         with menu(first):
+            assert "approval" in call("status", unavailable=True)
             assert call("status") == dict(enabled=False, brightnessPercent=42, nightShift=False, trueTone=True)
             assert call("settings", {"enabled": True}) == {"requested": {"enabled": True}}
             assert call("diagnostics") == dict(display="idle", recoveryFilePresent=False,
@@ -138,6 +148,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert not call("status")["enabled"]
             call("settings", {"enabled": True})
         call("status", unavailable=True)
-        with menu(first):
+        with menu(first) as restarted:
+            assert "approval" in call("status", unavailable=True)
             assert not call("status")["enabled"]
-    print("PASS  MCP interactive stdio, validation, menu isolation, sensor timeout, Off and restart.")
+            assert call("action", {"action": "quit"}) == {"requested": "quit"}
+            assert restarted.wait(timeout=5) == 0
+    print("PASS  MCP consent, interactive stdio, validation, grant persistence, revocation, menu isolation, sensor timeout, Off, restart and quit.")

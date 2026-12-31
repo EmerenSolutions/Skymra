@@ -30,9 +30,13 @@ struct UpdateHealth {
 /// No display, location or preference adapters are linked into this fixture.
 @main @MainActor
 final class SkymraController: NSObject {
+    let access = MCPAccess()
     var enabled = false
+    nonisolated static func launcher(for peer: MenuPeer) -> ClientIdentity? { nil }
+    func quitFromMCP() { exit(0) }
     func menuTool(_ name: String, _ args: MCP.Object) -> MCP.Object? {
         guard MCP.valid(name, args) else { return nil }
+        if name == MCP.action { return ["requested": args["action"]!] }
         if name == MCP.diagnostics { return ["display": "idle"] }
         if name == MCP.settings {
             if let next = args["enabled"] as? Bool { enabled = next }
@@ -46,6 +50,7 @@ final class SkymraController: NSObject {
             MenuBridge.serve()
             return
         }
+        checkAccessPolicy()
         var limit = MCP.RateLimit()
         for _ in 0..<12 { precondition(limit.accept(write: false, now: 1)) }
         precondition(!limit.accept(write: false, now: 1.99))
@@ -60,6 +65,12 @@ final class SkymraController: NSObject {
         let app = NSApplication.shared
         let stub = SkymraController()
         app.setActivationPolicy(.accessory)
+        stub.access.present = { [weak stub] request in
+            guard let request, let stub else { return }
+            if CommandLine.arguments.contains("--pending") { return }
+            let allow = !CommandLine.arguments.contains("--deny")
+            stub.access.decide(allow ? .once : .deny, request: request)
+        }
         MenuBridge.start(stub)
         DispatchQueue.main.async {
             print("ready"); fflush(stdout)

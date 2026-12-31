@@ -37,6 +37,9 @@ final class PanelModel: ObservableObject {
         }
     }
 
+    #if !LIFECYCLE_TEST
+        let access = MCPAccess()
+    #endif
     @Published var login = true
     @Published var settingsVisible = false
     @Published var evening = 3400
@@ -266,6 +269,8 @@ final class PanelModel: ObservableObject {
                 }
                 .frame(minHeight: 46)
                 feedback
+                Divider()
+                MCPAccessList(access: model.access)
                 Divider()
                 Button {
                     NSApp.terminate(nil)

@@ -17,6 +17,12 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     #endif
 
     let model = PanelModel()
+    #if !LIFECYCLE_TEST
+        private let consent = MCPConsent()
+        var access: MCPAccess { model.access }
+        nonisolated static func launcher(for peer: MenuPeer) -> ClientIdentity? { peer.directLauncher() }
+        func quitFromMCP() { NSApp.terminate(nil) }
+    #endif
     private let defaults = UserDefaults.standard
     private let travel = Travel()
     private let popover = NSPopover()
@@ -25,9 +31,15 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     private let schedule = ScheduleCoordinator()
     private let display: DisplayEngineClient
     private var shutdown = false
+    private var feedbackAction: MCP.Action?
     private var toolLimit = MCP.RateLimit()
+    private let toolTime: () -> TimeInterval
 
-    init(restoreTimeout: TimeInterval = 5) {
+    init(
+        restoreTimeout: TimeInterval = 5,
+        toolTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.toolTime = toolTime
         display = DisplayEngineClient(timeout: restoreTimeout)
         super.init()
     }
@@ -117,6 +129,11 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         display.onChange = { [weak self] in self?.update() }
         display.onFeedback = { [weak self] in self?.feedback() }
         #if !LIFECYCLE_TEST
+            access.load(defaults)
+            access.present = { [weak self] request in
+                guard let self, !self.shutdown else { return }
+                self.consent.show(request, access: self.access)
+            }
             MenuBridge.start(self)
         #endif
         display.start()
@@ -178,6 +195,9 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         if !suspended { update() }
     }
     func applicationDidBecomeActive(_ notification: Notification) {
+        #if !LIFECYCLE_TEST
+            guard access.pending == nil else { return }
+        #endif
         travel.requestPermissionIfNeeded()
     }
     @objc private func changed() {
@@ -232,9 +252,11 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         publish(\.restoration, display.restoration)
         let message: String
         var title = ""
+        feedbackAction = nil
         var action: () -> Void = {}
         if !issue.isEmpty {
             message = issue
+            feedbackAction = .retry
             title = "Retry"
             action = { [weak self] in
                 guard let self else { return }
@@ -243,10 +265,12 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             }
         } else if model.enabled && travel.needsPermission {
             message = travel.message
+            feedbackAction = .openLocationServices
             title = "Open Location Services"
             action = { [weak self] in self?.travel.openSettings() }
         } else if failedLoginRequest != nil || loginNeedsApproval {
             message = failedLoginRequest != nil ? "Check Skymra in Login Items." : "Allow Skymra to open at login."
+            feedbackAction = .openLoginItems
             title = "Open Login Items"
             action = { SMAppService.openSystemSettingsLoginItems() }
         } else {
@@ -288,7 +312,26 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
     /// request is not a display acknowledgement or login approval.
     func menuTool(_ name: String, _ args: MCP.Object) -> MCP.Object? {
         guard !shutdown, MCP.valid(name, args) else { return nil }
-        guard toolLimit.accept(write: name == MCP.settings) else { return MCP.Refusal.busy.reply }
+        guard toolLimit.accept(write: MCP.writes(name), now: toolTime()) else { return MCP.Refusal.busy.reply }
+        if name == MCP.action {
+            guard let raw = args["action"] as? String, let action = MCP.Action(rawValue: raw) else { return nil }
+            switch action {
+            case .showMenu, .showSettings:
+                model.settingsVisible = action == .showSettings
+                show()
+            case .closeMenu:
+                if popover.isShown { popover.performClose(nil) }
+            case .retry, .openLocationServices, .openLoginItems:
+                refreshLoginStatus()
+                feedback()
+                guard feedbackAction == action else { return MCP.Refusal.unavailable.reply }
+                model.action()
+            case .quit:
+                // The bridge posts a normal application quit only after sending the acknowledgement.
+                break
+            }
+            return ["requested": raw]
+        }
         if name == MCP.settings {
             if let n = args["evening"] as? Int, model.evening != n { model.evening = n }
             if let n = args["night"] as? Int, model.night != n { model.night = n }
@@ -302,9 +345,11 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         refreshLoginStatus()
         var result: MCP.Object = ["display": String(describing: display.restoration)]
         if name == MCP.diagnostics {
+            feedback()
             // File errors can include personal paths. Keep details in the local UI.
             result["controllerError"] = !display.issue.isEmpty
             result["warning"] = !display.warning.isEmpty
+            result["availableAction"] = feedbackAction?.rawValue as Any? ?? NSNull()
             result["loginNeedsApproval"] = loginNeedsApproval
             result["loginRequestFailed"] = failedLoginRequest != nil
             return result

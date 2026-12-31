@@ -8,7 +8,14 @@ enum MCP {
     static let settings = "skymra_settings"
     static let diagnostics = "skymra_diagnostics"
     static let limits = ["evening": 3000...5000, "night": 1900...3000]
-    static let names = [status, diagnostics, settings]
+    static let action = "skymra_action"
+    static let connect = "connect"  // Internal handshake, never an MCP tool.
+    static let names = [status, diagnostics, settings, action]
+
+    enum Action: String, CaseIterable {
+        case showMenu, showSettings, closeMenu, retry, openLocationServices, openLoginItems, quit
+    }
+    static func writes(_ name: String) -> Bool { name == settings || name == action }
 
     /// One budget in the menu process covers all clients. Reads and
     /// writes have separate allowances. The menu controls do not use them.
@@ -28,6 +35,9 @@ enum MCP {
     }
 
     enum Refusal: String {
+        case unavailable = "This action is unavailable in the current menu state."
+        case pending = "Waiting for local approval in Skymra. No action was taken. Retry after approval."
+        case denied = "Skymra access denied. Reconnect to request a new decision."
         case busy = "Too many requests. Wait one second and check status before retrying."
 
         var reply: Object { ["refusal": rawValue] }
@@ -47,6 +57,10 @@ enum MCP {
 
     /// Validate the complete patch before changing even one setting.
     static func valid(_ name: String, _ arguments: Object) -> Bool {
+        if name == action {
+            guard arguments.count == 1, let value = arguments["action"] as? String else { return false }
+            return Action(rawValue: value) != nil
+        }
         guard name == settings else { return names.contains(name) && arguments.isEmpty }
         return !arguments.isEmpty
             && arguments.allSatisfy { key, value in
@@ -72,16 +86,23 @@ enum MCP {
                 "Read automatic warmth, confirmed menu target in kelvin, brightness percent, solar times and location availability.",
                 "Read display health, recovery and login status. No display changes.",
                 "Request changes to automatic warmth, open at login, evening or night kelvin. Check status for confirmation.",
+                "Show or close the menu, open settings, perform an available recovery or permission action, or quit Skymra.",
             ]
         ).map { name, description in
-            let write = name == settings
-            let schema: Object = [
+            let write = writes(name)
+            var schema: Object = [
                 "type": "object", "properties": write ? properties : [:],
                 "minProperties": write ? 1 : 0, "additionalProperties": false,
             ]
+            if name == action {
+                schema["properties"] = [
+                    "action": ["type": "string", "enum": Action.allCases.map(\.rawValue)] as Object
+                ]
+                schema["required"] = ["action"]
+            }
             return [
                 "name": name, "description": description, "inputSchema": schema,
-                "annotations": ["readOnlyHint": !write, "destructiveHint": false],
+                "annotations": ["readOnlyHint": !write, "destructiveHint": write],
             ]
         }
     }
@@ -105,7 +126,10 @@ enum MCP {
                 let method = request["method"] as? String
             else { return error(-32600, "Invalid Request") }
             guard let value = request["id"] else {
-                if initialized && method == "notifications/initialized" { ready = true }
+                if initialized && !ready && method == "notifications/initialized" {
+                    ready = true
+                    _ = call(MCP.connect, [:])
+                }
                 return nil
             }
             guard

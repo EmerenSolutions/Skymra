@@ -98,7 +98,7 @@ SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" ./install.sh
 
 ## Development
 
-Source builds include an optional [MCP interface](Docs/MCP.md) for reading status and changing menu settings over stdio.
+Source builds include an optional [MCP interface](Docs/MCP.md) for reading status and controlling Skymra over stdio. The first connection asks for permission. Review or revoke access in Settings.
 
 For the exact source of the download, use [v1.0.3](https://github.com/EmerenSolutions/Skymra/tree/v1.0.3). The main branch may include changes for upcoming releases.
 

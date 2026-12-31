@@ -247,7 +247,11 @@ struct Scenarios {
             return
         }
         try! Data().write(to: Fixture.log)
-        let app = SkymraController(restoreTimeout: 1.5)
+        // Space independent scripted actions without slowing the fixture.
+        var toolTime = 0.0
+        let app = SkymraController(restoreTimeout: 1.5) {
+            toolTime += 1; return toolTime
+        }
         let model = app.model
         let travel = Travel.current!
         let prefs = UserDefaults.standard
@@ -259,6 +263,9 @@ struct Scenarios {
         expect(
             login.writes == 1 && !model.login && model.actionTitle == "Open Login Items",
             "failed first registration reflects the actual login setting")
+        expect(
+            app.menuTool(MCP.action, ["action": "openLoginItems"])?["requested"] as? String == "openLoginItems"
+                && SMAppService.opens == 1, "MCP follows the current login action")
         login.rejectChanges = false
         login.status = .enabled
         app.applicationDidBecomeActive(notice)
@@ -268,6 +275,13 @@ struct Scenarios {
             login.writes == 1 && model.login && model.message.isEmpty,
             "opening panel notices external approval without writing to Login Items")
         expect(Fixture.commands.isEmpty && model.kelvin == nil, "no initial fix means no warmth")
+        login.status = .requiresApproval
+        expect(
+            app.menuTool(MCP.diagnostics, [:])?["availableAction"] as? String == "openLoginItems",
+            "reports pending approval action")
+        login.status = .enabled
+        expect(
+            app.menuTool(MCP.diagnostics, [:])?["availableAction"] is NSNull, "clears action after external approval")
         login.rejectChanges = true
         model.login = false
         wait()
@@ -294,6 +308,12 @@ struct Scenarios {
         wait()
         expect(login.status == .notRegistered && login.writes == 5 && !model.login, "MCP checks external login changes")
 
+        _ = app.menuTool(MCP.action, ["action": "showSettings"])
+        expect(model.settingsVisible && NSPopover.current?.isShown == true, "MCP opens settings")
+        _ = app.menuTool(MCP.action, ["action": "closeMenu"])
+        expect(NSPopover.current?.isShown == false, "MCP closes the panel")
+        _ = app.menuTool(MCP.action, ["action": "showMenu"])
+        expect(!model.settingsVisible && NSPopover.current?.isShown == true, "MCP opens overview")
         let firstSky = model.sky
         travel.fix(0)
         until { Fixture.commands.last == "1900.000" && model.kelvin == 1900 }
@@ -707,7 +727,8 @@ struct Scenarios {
         expect(
             model.kelvin == nil && model.sunrise == nil && model.sunset == nil && Fixture.commands.last == "off",
             "lost location restores")
-        model.action()
+        expect(app.menuTool(MCP.action, ["action": "retry"])?["refusal"] != nil, "unavailable action has no effect")
+        _ = app.menuTool(MCP.action, ["action": "openLocationServices"])
         expect(travel.openedSettings == 1, "location settings action")
         travel.needsPermission = false
         travel.message = ""
@@ -741,7 +762,7 @@ struct Scenarios {
         let diagnostics = app.menuTool(MCP.diagnostics, [:])!
         expect(
             Set(diagnostics.keys) == [
-                "display", "controllerError", "warning", "loginNeedsApproval", "loginRequestFailed",
+                "display", "controllerError", "warning", "loginNeedsApproval", "loginRequestFailed", "availableAction",
             ],
             "diagnostics omit preferences, location and error text")
         expect(
@@ -756,7 +777,7 @@ struct Scenarios {
         travel.onChange()
         system(NSApplication.didChangeScreenParametersNotification)
         expect(Fixture.commands.count == stoppedCount, "automatic refresh cannot resume after failure")
-        model.action()
+        _ = app.menuTool(MCP.action, ["action": "retry"])
         until { Fixture.commands.last == "2000.000" && model.kelvin == 2000 }
         expect(
             Fixture.commands.suffix(2) == ["retry", "2000.000"] && model.kelvin == 2000 && model.message.isEmpty,

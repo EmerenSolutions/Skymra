@@ -204,7 +204,32 @@ struct PopoverTests {
         }
         model.settingsVisible = true
         let settings = NSHostingView(rootView: SkymraPopover(model: model))
-        precondition(settings.fittingSize.width == 336 && settings.fittingSize.height >= 200)
+        let emptySize = settings.fittingSize
+        precondition(emptySize.width == 336 && emptySize.height >= 200)
+        let identity = ClientIdentity(team: "DEMO", identifier: "org.example.Client", name: "Example client")
+        for verified in [true, false] {
+            let peer = MenuPeer(pid: getpid(), token: Data([verified ? 1 : 2]))
+            let request = MCPAccess.Request(peer: peer, identity: verified ? identity : nil)
+            var denied = false
+            let question = NSHostingView(rootView: AccessQuestion(request: request) { denied = $0 == .deny })
+            let size = question.fittingSize
+            precondition(size.width == 404 && size.height >= 180)
+            let dialog = NSPanel(
+                contentRect: NSRect(origin: .zero, size: size), styleMask: .titled, backing: .buffered, defer: false)
+            dialog.contentView = question
+            question.layoutSubtreeIfNeeded()
+            let escape = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: dialog.windowNumber, context: nil, characters: "\u{1B}",
+                charactersIgnoringModifiers: "\u{1B}",
+                isARepeat: false, keyCode: 53)!
+            precondition(question.performKeyEquivalent(with: escape) && denied, "Escape denies access")
+        }
+        model.access.configure(saved: [identity]) { _ in }
+        let connected = NSHostingView(rootView: SkymraPopover(model: model))
+        precondition(connected.fittingSize.width == 336 && connected.fittingSize.height > emptySize.height)
+        model.access.revoke(identity.key)
+        precondition(model.access.clients.isEmpty)
         print("PASS  Archipelago scenes, muted states, settings layout and menu bar icons.")
     }
 }

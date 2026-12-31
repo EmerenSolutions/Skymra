@@ -7,7 +7,7 @@ enum MenuBridge {
     /// Other installed copies and offline fixtures must never race to
     /// answer this request. Peer checks still authenticate the connection.
     static func notice(for pid: pid_t) -> Notification.Name {
-        Notification.Name("io.emeren.skymra.menuRequest.v1.\(pid)")
+        Notification.Name("io.emeren.skymra.menuRequest.v2.\(pid)")
     }
 
     /// Only the stdio child collects optional hardware and file diagnostics.
@@ -66,17 +66,20 @@ enum MenuBridge {
 
     /// A notification alone is never authority to change settings. Verify
     /// the kernel-reported peer identity on both ends before exchanging data.
-    private static func peer(_ fd: Int32, expected: pid_t? = nil) -> Bool {
+    private static func peer(_ fd: Int32, expected: pid_t? = nil) -> MenuPeer? {
         var uid: uid_t = 0, gid: gid_t = 0
         var pid: pid_t = 0
         var size = socklen_t(MemoryLayout<pid_t>.size)
         var path = [CChar](repeating: 0, count: 4096)
         var own = [CChar](repeating: 0, count: 4096)
-        return getpeereid(fd, &uid, &gid) == 0 && uid == geteuid()
-            && getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 && pid > 0
-            && (expected == nil || pid == expected)
-            && proc_pidpath(pid, &path, UInt32(path.count)) > 0
-            && proc_pidpath(getpid(), &own, UInt32(own.count)) > 0 && path == own
+        guard
+            getpeereid(fd, &uid, &gid) == 0 && uid == geteuid()
+                && getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 && pid > 0
+                && (expected == nil || pid == expected)
+                && proc_pidpath(pid, &path, UInt32(path.count)) > 0
+                && proc_pidpath(getpid(), &own, UInt32(own.count)) > 0 && path == own
+        else { return nil }
+        return MenuPeer.matchingBuild(fd, pid: pid)
     }
 
     private static func send(_ object: MCP.Object, _ fd: Int32) -> Bool {
@@ -124,7 +127,7 @@ enum MenuBridge {
         let client = accept(fd, nil, nil)
         guard client >= 0 else { return nil }
         defer { close(client) }
-        guard configure(client), peer(client, expected: target.processIdentifier),
+        guard configure(client), peer(client, expected: target.processIdentifier) != nil,
             send(["name": name, "args": args], client)
         else {
             return nil
@@ -136,7 +139,7 @@ enum MenuBridge {
     /// survives a request and no timer is needed when MCP is idle.
     static let slots = DispatchSemaphore(value: 4)
 
-    static func respond(_ token: String, handler: @escaping @MainActor (String, MCP.Object) -> MCP.Object?) {
+    static func respond(_ token: String, controller: SkymraController) {
         guard token.utf8.count == 18, token.allSatisfy({ $0.isHexDigit || $0 == "-" }), var addr = address(token) else {
             return
         }
@@ -146,17 +149,25 @@ enum MenuBridge {
         guard
             withUnsafePointer(
                 to: &addr, { connect(fd, UnsafeRawPointer($0).assumingMemoryBound(to: sockaddr.self), length) }) == 0,
-            peer(fd), let request = receive(fd), let name = request["name"] as? String,
-            let args = request["args"] as? MCP.Object
+            let caller = peer(fd), let request = receive(fd), let name = request["name"] as? String,
+            let args = request["args"] as? MCP.Object,
+            (name == MCP.connect && args.isEmpty) || MCP.valid(name, args)
         else { close(fd); return }
         defer { close(fd) }
         // Leave socket I/O on this worker. A request stranded in the
         // menu queue past the client read timeout must not change settings.
         let deadline = DispatchTime.now() + 2
-        let answer = DispatchQueue.main.sync {
-            DispatchTime.now() < deadline ? handler(name, args) : nil
+        let launcher = SkymraController.launcher(for: caller)
+        let answer = DispatchQueue.main.sync { () -> MCP.Object? in
+            guard DispatchTime.now() < deadline else { return nil }
+            if let refusal = controller.access.refusal(for: caller, identity: launcher) { return refusal.reply }
+            if name == MCP.connect { return [:] }
+            return controller.menuTool(name, args)
         }
-        if let answer { _ = send(answer, fd) }
+        guard let answer, send(answer, fd) else { return }
+        if name == MCP.action, answer["requested"] as? String == MCP.Action.quit.rawValue {
+            DispatchQueue.main.async { controller.quitFromMCP() }
+        }
     }
 }
 
@@ -167,7 +178,7 @@ extension SkymraController {
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             defer { MenuBridge.slots.signal() }
-            MenuBridge.respond(token) { [weak self] in self?.menuTool($0, $1) }
+            if let self { MenuBridge.respond(token, controller: self) }
         }
     }
 }

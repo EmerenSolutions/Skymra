@@ -33,7 +33,8 @@ final class SMAppService {
     }
     func register() throws { try change(.enabled) }
     func unregister() throws { try change(.notRegistered) }
-    static func openSystemSettingsLoginItems() {}
+    static var opens = 0
+    static func openSystemSettingsLoginItems() { opens += 1 }
 }
 
 final class Travel {
