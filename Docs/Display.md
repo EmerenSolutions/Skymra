@@ -26,6 +26,12 @@ When True Tone starts off, Skymra records the software white point’s CIE x coo
 
 If x is more than 0.02 above the starting value, Skymra reports the residual warmth and keeps the recovery file. The comparison is skipped for older journals without a reading and when True Tone was originally on, since room lighting can change the white point. Without a journal, `--check` flags x above 0.40 when both controls are off. These thresholds are heuristics. A warm display preset can also trigger a warning. Without a saved session, Skymra leaves the display alone.
 
+### Screen sleep and wake in Skymra 1.0.3
+
+If the screen goes dark before Skymra can verify the restored white point, the menu stays on **Restoring…**. Skymra keeps its recovery file and pauses color adjustments. After wake, it checks the settings and white point again before resuming the current schedule. A slow sensor gets up to three short waits. A persistent failure or a conflicting edit stops automatic recovery.
+
+On macOS 27.3.1 the fade duration for an inactive Night Shift strength can change from -1 to 0 after sleep. Skymra accepts that one difference without writing to the display only when the neutral 6500 K request and all other settings match, Night Shift and True Tone are off, no override or dispute is present and the saved white point passes verification. Active warmth and custom fade durations still require the original checks.
+
 ### Recovery in Skymra 1.0.0 and later
 
 The [0.4.2 download](https://github.com/EmerenSolutions/Skymra/releases/tag/v0.4.2) uses the earlier recovery behavior.

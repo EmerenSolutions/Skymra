@@ -16,8 +16,49 @@ def recovery(exe):
             yield name + suffix, okay, details
     for target in (3375.25, 1900):
         yield from replay_session(exe, "", wake=target)
+    yield from sleep_recovery(exe)
     yield from active_conflicts(exe)
     yield from interrupted_commands(exe)
+
+
+def sleep_recovery(exe):
+    """Keep the same child and journal across lid close and wake."""
+    for condition in ("dark", "warm", "slow", "stuck", "amber", "edited", "race"):
+        with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+            root = Path(tmp)
+            binary = root / exe.name
+            os.link(exe, binary)
+            env = {"HOME": tmp, "CFFIXED_USER_HOME": tmp, "TEST_OS_BUILD": "26C62"}
+            journal = root / "state" / "Display.json"
+            with subprocess.Popen([binary, "sleep-" + condition + "-daylight"], cwd=root, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  bufsize=0) as child:
+                replies = []
+                saved = None
+                try:
+                    child.stdin.write(b"set 1 2100\nsleep 2\n")
+                    for _ in range(3):
+                        if not select.select([child.stdout], [], [], 5)[0]:
+                            raise subprocess.TimeoutExpired(child.args, 5)
+                        replies.append(child.stdout.readline())
+                    saved = journal.read_bytes() if journal.exists() else None
+                    journal.with_name("awake").touch()
+                    output, errors = child.communicate(b"off 3\n", timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    output, errors = child.communicate()
+                    errors += b"Timed out waiting for sleep recovery"
+            okay = replies == [b"READY\n", b"APPLIED 1\n", b"DEFERRED 2\n"] and saved
+            conflict = condition in ("edited", "race")
+            if conflict or condition in ("stuck", "amber"):
+                reason = b"conflict" if conflict else b"still appears warm" if condition == "amber" else b"white point"
+                okay = (okay and child.returncode == 1 and reason in output and b"RESTORED" not in output
+                        and output.endswith(b"LIVE 0 true true\n") and journal.read_bytes() == saved
+                        and journal.with_name("Display.conflict").exists() == conflict)
+            else:
+                okay = (okay and child.returncode == 0 and output == b"RESTORED 3\nLIVE 0 false true\n"
+                        and not journal.exists())
+            yield "sleep-" + condition, bool(okay), (b"".join(replies) + output + errors).decode()
 
 
 def interrupted_commands(exe):
@@ -203,6 +244,28 @@ def replay_session(exe, suffix, wake=None):
 
     automatic = "--recover-if-owned"
     explicit = "--restore"
+    if suffix == "-daylight":
+        # After clamshell sleep the idle strength's duration changed from -1 to 0.
+        # The saved and live 6500 K targets and all other settings still matched.
+        saved = dict(json.loads(baseline["journal"]), fade=-1)
+        drift = dict(baseline, journal=json.dumps(saved).encode())
+        yield "sleep-idle-check", *run(drift, "--check", "blocked", "already match")
+        yield "sleep-idle-launch", *run(drift, None, "idle", "READY")
+        yield "sleep-idle-recover", *run(drift, automatic, "idle", "already restored")
+        warm = dict(drift, ColorRamp={"ColorRampWhitePointTarget": [0.461, 0.413]})
+        yield "sleep-still-warm", *run(warm, automatic, "reject", "still appears warm")
+        for key, value in [("fade", 4), ("skymraSession", {}), ("temperature", 6400)]:
+            changed = dict(drift, journal=json.dumps(dict(saved, **{key: value})).encode())
+            message = "conflict" if key == "temperature" else "archive"
+            yield "sleep-changed-" + key, *run(changed, automatic, "reject", message)
+        for key, value in [("BlueLightReductionAlgoOverride", 2), ("BlueLightReductionAlgoOverrideTimestamp", 1),
+                           ("BlueReductionMode", 1), ("BlueReductionEnabled", True)]:
+            edited = deepcopy(drift)
+            edited[night][key] = value
+            message = "conflict" if key.startswith("BlueReduction") else "archive"
+            yield "sleep-external-" + key, *run(edited, automatic, "reject", message)
+        journal.with_name("Display.conflict").touch()
+        yield "sleep-disputed", *run(drift, automatic, "reject", "archive")
     if suffix == "-value-only":
         value = "BlueLightReductionCCTTargetValue"
         short = struct.unpack("f", struct.pack("f", 0.1))[0]

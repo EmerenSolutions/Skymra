@@ -17,3 +17,5 @@ Wake tests verify that Skymra preloads its solar target before enabling Night Sh
 Crash tests replay ordinary fades and zero-duration writes in fresh helpers. A wake needs its recorded target and matching live settings. The tests interrupt changes to True Tone, repeat wake events and introduce manual overrides. A rejected recovery must preserve the journal and make zero display writes.
 
 The warm-ramp fixtures model a display where a direct temperature request still affects white with Night Shift off. They cover Off, an interrupted fade, a subsequent evening, a stuck white point despite accepted settings and a restart with only the temperature available. The daylight trace starts from the neutral request and replays each write while entering deep warmth.
+
+The sleep fixtures keep the helper alive across a simulated lid close, with a missing or stale white point and a changed idle fade duration. They check for zero display writes on wake, including delayed readings, a permanently unavailable sensor and an intervening display edit. The restart cases also verify that only the neutral idle variation can clear the journal.

@@ -151,7 +151,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         if notification.name == NSWorkspace.screensDidSleepNotification { screensAsleep = true }
         if notification.name == NSWorkspace.sessionDidResignActiveNotification { sessionInactive = true }
         schedule.stop()
-        display.send(nil)
+        display.send(nil, sleeping: sleeping || screensAsleep)
         feedback()
     }
     @objc private func wake(_ notification: Notification) {
@@ -209,7 +209,7 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         let enabled = model.enabled && display.issue.isEmpty
         if !enabled || (!suspended && state != nil && state?.displayTarget == nil) { wakePending = false }
         let target = usable && !suspended && enabled ? state?.displayTarget : nil
-        display.send(target, revalidate: revalidateDisplay, wake: wakePending)
+        display.send(target, revalidate: revalidateDisplay, wake: wakePending, sleeping: sleeping || screensAsleep)
         if !enabled || display.restoration != .restoring {
             revalidateDisplay = false
             if target != nil { wakePending = false }

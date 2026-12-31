@@ -53,8 +53,8 @@ private enum Fixture {
         awaitFlag(readyHold, present: false)
         print("READY")
         while let command = readLine() {
-            let request = command.hasPrefix("off ") ? UInt64(command.dropFirst(4)) : nil
             let parts = command.split(separator: " ", maxSplits: 2)
+            let request = parts.count == 2 && ["off", "sleep"].contains(parts[0]) ? UInt64(parts[1]) : nil
             let target = parts.count == 3 && parts[0] == "set" ? UInt64(parts[1]) : nil
             let acknowledgement =
                 request.map { "RESTORED " + String($0) } ?? target.map { "APPLIED " + String($0) } ?? "OK"
@@ -73,7 +73,11 @@ private enum Fixture {
                     try! FileManager.default.removeItem(at: release)
                     exit(1)
                 }
-                if reply == "HOLD_TARGET" {
+                if reply == "ASLEEP" {
+                    guard let request, command.hasPrefix("sleep ") else { fatalError("Expected sleep request") }
+                    print("DEFERRED \(request - 1)")
+                    print("DEFERRED \(request)")
+                } else if reply == "HOLD_TARGET" {
                     guard let target else { fatalError("Expected an identified target") }
                     print("OK\nAPPLIED \(target - 1)\nRESTORED \(target)")
                     awaitFlag(release, present: true)
@@ -113,7 +117,7 @@ private enum Fixture {
     static func reply(_ line: String) { try! line.write(to: next, atomically: true, encoding: .utf8) }
     static var commands: [String] {
         rawCommands.map { command in
-            if command.hasPrefix("off ") { return "off" }
+            if command.hasPrefix("off ") || command.hasPrefix("sleep ") { return "off" }
             if command.hasPrefix("set ") { return String(command.split(separator: " ", maxSplits: 2)[2]) }
             return command
         }
@@ -344,6 +348,29 @@ struct Scenarios {
         until { Fixture.commands.last == "wake 1900.000" }
         expect(app.pendingTimer != nil, "screen wake resumes the solar schedule")
 
+        // The panel went dark before final white-point verification. A
+        // background wake cannot acknowledge Off or restart the deep target.
+        until { model.kelvin == 1900 }
+        Fixture.reply("ASLEEP")
+        workspace(NSWorkspace.screensDidSleepNotification)
+        until { Fixture.rawCommands.last?.hasPrefix("sleep ") == true }
+        let deferredCount = Fixture.commands.count
+        workspace(NSWorkspace.willSleepNotification)
+        workspace(NSWorkspace.didWakeNotification)
+        wait()
+        expect(
+            Fixture.commands.count == deferredCount && model.restoration == .restoring
+                && model.kelvin == nil && model.message.isEmpty, "keep sleep verification pending until screen wake")
+        Fixture.reply("DELAY")
+        workspace(NSWorkspace.screensDidWakeNotification)
+        until { Fixture.rawCommands.last?.hasPrefix("off ") == true }
+        expect(
+            Fixture.commands.count == deferredCount + 1 && model.restoration == .restoring,
+            "wake requests a fresh verification before warming")
+        try! Data().write(to: Fixture.release)
+        until { model.kelvin == 1900 }
+        expect(Fixture.commands.suffix(2) == ["off", "wake 1900.000"], "verified wake resumes current warmth once")
+
         // A quick lid close and reopen can beat the helper's restore reply.
         // Ignore the fixture's stale acknowledgement and recompute once.
         Fixture.reply("DELAY")
@@ -372,10 +399,13 @@ struct Scenarios {
         until { Fixture.commands.last == "wake 1900.000" }
         expect(Fixture.commands.suffix(2) == ["off", "wake 1900.000"], "a late location still uses immediate warmth")
 
+        Fixture.reply("ASLEEP")
         workspace(NSWorkspace.willSleepNotification)
-        until { model.restoration == .confirmed }
+        until { Fixture.rawCommands.last?.hasPrefix("sleep ") == true }
         TestClock.now = midnight.addingTimeInterval(12 * 3600)
         workspace(NSWorkspace.didWakeNotification)
+        until { model.restoration == .confirmed }
+        expect(Fixture.rawCommands.last?.hasPrefix("off ") == true, "deferred daylight wake verifies without warming")
         expect(
             model.kelvin == nil && model.phase == .daylight && Fixture.commands.last == "off",
             "wake after sunrise stays neutral")

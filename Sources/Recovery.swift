@@ -94,15 +94,27 @@ struct DisplayJournal: Codable, Equatable {
 
     /// The OS can restore the original settings on its own. Both shapes
     /// still require a matching white point before discarding the journal.
-    func matchesIdle(_ live: Baseline) -> Bool {
-        saved.matchesRestored(live) || idleSettings.matchesRestored(live)
+    func matchesIdle(_ live: Baseline.Snapshot) -> Bool {
+        guard !live.night.enabled, live.factor == 0 else { return false }
+        if saved.matchesRestored(live.settings) || idleSettings.matchesRestored(live.settings) { return true }
+        // After screen sleep, macOS 27.3.1 can report zero instead of -1
+        // for the unused strength fade. Only accept a neutral idle target.
+        // This never authorizes a write or relaxes an active display claim.
+        guard saved.fade == -1, live.settings.fade == 0,
+            live.night.available, live.night.mode == 0, live.night.override == 0, !live.night.hasTimestamp,
+            !saved.toneEnabled, let x = session?.whiteX, x <= 0.36,
+            live.settings.temperature == 6500, live.settings.period == DisplayTransition.prepare, !live.settings.commit
+        else { return false }
+        var idle = idleSettings
+        idle.fade = 0
+        return idle == live.settings && !Engine.disputed
     }
 
     /// True Tone can legitimately move white with ambient light. For a fixed
     /// baseline, flag a large shift toward amber while allowing small drift.
     func checkWhite(_ cb: Brightness) throws {
-        guard !saved.toneEnabled, let x = session?.whiteX else { return }
         guard let current = cb.white else { throw DisplayIssue("Cannot read the display white point.") }
+        guard !saved.toneEnabled, let x = session?.whiteX else { return }
         guard current.0 <= x + 0.02 else {
             throw DisplayIssue("Display still appears warm. Check Displays and retry recovery.")
         }
@@ -162,7 +174,7 @@ enum RecoveryPlan {
         let saved = journal.saved
         let current = live.settings
         let idle = !live.night.enabled && live.factor == 0
-        if idle && journal.matchesIdle(current) { return .verified }
+        if journal.matchesIdle(live) { return .verified }
         guard live.night.available, live.night.mode == 0 else { return .conflict }
 
         let hasRange = current.range == Engine.span && current.range != saved.range
@@ -416,10 +428,12 @@ struct DisplayClaim {
     /// Keep the original journal unmodified. An empty marker prevents
     /// relaunch from silently treating an observed conflict as a crash.
     func check(_ live: Baseline.Snapshot, saved: Baseline) throws {
-        guard permits(live, saved: saved) else {
-            if !Engine.disputed { try Data().write(to: Engine.conflict, options: .atomic) }
-            throw DisplayIssue(RecoveryPlan.conflict.explanation)
-        }
+        guard permits(live, saved: saved) else { try Self.refuseChange() }
+    }
+
+    static func refuseChange() throws -> Never {
+        if !Engine.disputed { try Data().write(to: Engine.conflict, options: .atomic) }
+        throw DisplayIssue(RecoveryPlan.conflict.explanation)
     }
 
     /// CoreBrightness has no atomic compare-and-set. Recheck after each

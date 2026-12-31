@@ -248,16 +248,13 @@ struct Baseline: Codable, Equatable {
         return (snapshot, night, factor)
     }
 
-    /// Requires Night Shift to be off with zero strength. During restore verification,
-    /// a new user schedule or a change in availability may remain in effect.
-    static func capture(_ cb: Brightness, verifying: Bool = false, waking: Bool = false) throws -> Baseline {
+    /// A new session requires Night Shift and its schedule to be off with zero strength.
+    static func capture(_ cb: Brightness, waking: Bool = false) throws -> Baseline {
         let state = try read(cb, waking: waking)
-        guard verifying || state.night.available else {
+        guard state.night.available else {
             throw DisplayIssue("Night Shift unavailable in the current display preset.")
         }
-        guard !state.night.enabled, state.factor == 0,
-            verifying || state.night.mode == 0
-        else {
+        guard !state.night.enabled, state.factor == 0, state.night.mode == 0 else {
             throw DisplayIssue("Turn off Night Shift and its schedule in Displays, then retry.")
         }
         return state.settings
@@ -289,7 +286,9 @@ struct Baseline: Codable, Equatable {
 
     /// Check the exact live claim between restore stages. An ignored setter
     /// can be retried once, but no failed ownership check may be swallowed.
-    func reinstate(_ cb: Brightness, recovering live: Snapshot, claim: inout DisplayClaim) throws {
+    func reinstate(_ cb: Brightness, recovering live: Snapshot, journal: DisplayJournal, claim: inout DisplayClaim)
+        throws
+    {
         var pending = live
         for _ in 0..<2 {
             if pending.night.enabled {
@@ -333,8 +332,10 @@ struct Baseline: Codable, Equatable {
                     ] as NSDictionary)
             }
             DisplayPlatform.settle(250000)
-            pending = try Baseline.read(cb)
-            if !pending.night.enabled, pending.factor == 0, matchesRestored(pending.settings) { return }
+            // The engine verifies white separately, after all writable
+            // fields match. A sleeping panel may have no ramp to read.
+            pending = try Baseline.read(cb, requireWhite: false)
+            if journal.matchesIdle(pending) { return }
             try claim.check(pending, saved: self)
         }
         throw DisplayIssue("Restoration incomplete. Check Displays and retry recovery.")
