@@ -265,6 +265,20 @@ struct PopoverTests {
         let settings = NSHostingView(rootView: SkymraPopover(model: model))
         let emptySize = settings.fittingSize
         precondition(emptySize.width == 336 && emptySize.height >= 200)
+        #if SKYMRA_UPDATES
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: emptySize), styleMask: .borderless,
+                backing: .buffered, defer: false)
+            window.contentView = settings
+            settings.layoutSubtreeIfNeeded()
+            func switches(in view: NSView) -> [NSRect] {
+                if view is NSSwitch { return [view.convert(view.bounds, to: settings)] }
+                return view.subviews.flatMap { switches(in: $0) }
+            }
+            let frames = switches(in: settings)
+            precondition(frames.count == 3, "Login and both update preferences must use switches")
+            precondition(frames.allSatisfy { $0.maxX == frames[0].maxX && $0.size == frames[0].size })
+        #endif
         let identity = ClientIdentity(team: "DEMO", identifier: "org.example.Client", name: "Example client")
         for verified in [true, false] {
             let peer = MenuPeer(pid: getpid(), token: Data([verified ? 1 : 2]))

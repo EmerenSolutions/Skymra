@@ -24,16 +24,15 @@
     struct UpdateSettings: View {
         @ObservedObject var driver: UpdateDriver
         var body: some View {
+            SettingsSwitch(title: "Check for updates automatically", isOn: $driver.checks)
+            SettingsSwitch(title: "Install updates automatically", isOn: $driver.automatic)
+                .disabled(!driver.checks)
             VStack(alignment: .leading, spacing: 8) {
-                Toggle("Check for updates automatically", isOn: $driver.checks)
-                Toggle("Install updates automatically", isOn: $driver.automatic)
-                    .disabled(!driver.checks)
                 Button("Check for Updates…") { driver.check() }
                     .disabled(driver.busy)
                 Text(driver.status).font(.caption).foregroundStyle(.secondary)
             }
-            .toggleStyle(.checkbox)
-            .padding(.bottom, 12)
+            .padding(.vertical, 6)
         }
     }
 

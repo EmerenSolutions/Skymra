@@ -60,6 +60,22 @@ final class PanelModel: ObservableObject {
 }
 
 #if !LIFECYCLE_TEST
+    struct SettingsSwitch: View {
+        let title: String
+        @Binding var isOn: Bool
+
+        var body: some View {
+            HStack {
+                Text(title).accessibilityHidden(true)
+                Spacer(minLength: 8)
+                Toggle(title, isOn: $isOn)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            .frame(minHeight: 34)
+        }
+    }
+
     private func clockTime(_ date: Date) -> String {
         let time = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0)
@@ -287,17 +303,13 @@ final class PanelModel: ObservableObject {
                 }
                 .padding(.vertical, 16)
                 Divider()
-                HStack {
-                    Text("Open at login")
-                    Spacer()
-                    Toggle("Open at login", isOn: $model.login)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsSwitch(title: "Open at login", isOn: $model.login)
+                    #if SKYMRA_UPDATES
+                        UpdateSettings(driver: model.updates)
+                    #endif
                 }
-                .frame(minHeight: 46)
-                #if SKYMRA_UPDATES
-                    UpdateSettings(driver: model.updates)
-                #endif
+                .padding(.vertical, 6)
                 feedback
                 Divider()
                 MCPAccessList(access: model.access)
