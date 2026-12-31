@@ -60,6 +60,54 @@ final class PanelModel: ObservableObject {
 }
 
 #if !LIFECYCLE_TEST
+    /// Preserve the checkbox's clickable label and disabled tint. Only the
+    /// switch should receive keyboard focus or appear in VoiceOver.
+    private struct SettingsSwitch: View {
+        let title: String
+        @Binding var isOn: Bool
+
+        var body: some View {
+            HStack {
+                Button(title) { isOn.toggle() }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 8)
+                Toggle(title, isOn: $isOn)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            .frame(minHeight: 34)
+        }
+    }
+
+    #if SKYMRA_UPDATES
+        struct UpdateSettings: View {
+            @ObservedObject var driver: UpdateDriver
+
+            static func versionLabel(_ info: [String: Any]) -> String {
+                guard let version = info["CFBundleShortVersionString"] as? String else { return "Development build" }
+                return "Version \(version)"
+            }
+
+            var body: some View {
+                SettingsSwitch(title: "Check for updates automatically", isOn: $driver.checks)
+                SettingsSwitch(title: "Install updates automatically", isOn: $driver.automatic)
+                    .disabled(!driver.checks)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button("Check for Updates…") { driver.check() }
+                        .disabled(driver.busy)
+                    Text(Self.versionLabel(Bundle.main.infoDictionary ?? [:]))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let status = driver.status {
+                        Text(status).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+        }
+    #endif
+
     private func clockTime(_ date: Date) -> String {
         let time = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0)
@@ -287,17 +335,13 @@ final class PanelModel: ObservableObject {
                 }
                 .padding(.vertical, 16)
                 Divider()
-                HStack {
-                    Text("Open at login")
-                    Spacer()
-                    Toggle("Open at login", isOn: $model.login)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsSwitch(title: "Open at login", isOn: $model.login)
+                    #if SKYMRA_UPDATES
+                        UpdateSettings(driver: model.updates)
+                    #endif
                 }
-                .frame(minHeight: 46)
-                #if SKYMRA_UPDATES
-                    UpdateSettings(driver: model.updates)
-                #endif
+                .padding(.vertical, 6)
                 feedback
                 Divider()
                 MCPAccessList(access: model.access)

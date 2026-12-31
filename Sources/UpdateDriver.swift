@@ -1,6 +1,7 @@
 #if SKYMRA_UPDATES
+    import AppKit
+    import Combine
     import Sparkle
-    import SwiftUI
 
     /// Consume the resume action once even when an error and the end of
     /// the update cycle both report the same interruption.
@@ -21,22 +22,6 @@
         }
     }
 
-    struct UpdateSettings: View {
-        @ObservedObject var driver: UpdateDriver
-        var body: some View {
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle("Check for updates automatically", isOn: $driver.checks)
-                Toggle("Install updates automatically", isOn: $driver.automatic)
-                    .disabled(!driver.checks)
-                Button("Check for Updates…") { driver.check() }
-                    .disabled(driver.busy)
-                Text(driver.status).font(.caption).foregroundStyle(.secondary)
-            }
-            .toggleStyle(.checkbox)
-            .padding(.bottom, 12)
-        }
-    }
-
     /// Never let Sparkle schedule an install on quit. Hold the initial
     /// decision until both consent and display restoration are confirmed.
     @MainActor
@@ -49,7 +34,7 @@
         private var download: Task<Void, Never>?
         private var handoff = UpdateHandoff()
         private var manual = false
-        @Published var status = "Update checks contact GitHub."
+        @Published private(set) var status: String?
         @Published var busy = false
         @Published var automatic = false {
             didSet { if automatic != policy.automatic { policy.automatic = automatic } }
@@ -78,6 +63,7 @@
 
         func check() {
             guard updater.canCheckForUpdates, !busy else { return }
+            status = nil
             busy = true
             updater.checkForUpdates()
         }

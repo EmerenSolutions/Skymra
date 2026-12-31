@@ -123,8 +123,10 @@ def check_protocol(binary):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    first = bundle(Path(tmp) / "first")
-    second = bundle(Path(tmp) / "second", first)
+    # Use the physical path for AppKit's sandbox extension when /var is a symlink.
+    work = Path(tmp).resolve()
+    first = bundle(work / "first")
+    second = bundle(work / "second", first)
     check_protocol(first)
     with menu(first, "--deny"), client(first) as denied:
         for name, args in [("status", {}), ("diagnostics", {}), ("settings", {"enabled": True}), ("action", {"action": "quit"})]:

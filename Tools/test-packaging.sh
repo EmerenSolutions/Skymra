@@ -33,11 +33,15 @@ if [[ -n "${SKYMRA_SPARKLE_ARCHIVE:-}" ]]; then
     # The SDK was verified before extraction by build.sh. Exercise the actual
     # nested layout and updater controls without launching a signed menu app.
     sdk="$(dirname "$(cat "$work/first")")/sdk"
-    PYTHONPATH=Tools python3 - "$app" <<'PY'
+    # AppKit can fail to issue a sandbox extension for a bundle launched via the /var symlink.
+    fixture="$(realpath "$work")/PopoverTests.app/Contents"
+    mkdir -p "$fixture/MacOS" "$fixture/Resources"
+    PYTHONPATH=Tools python3 - "$app" "$fixture" <<'PY'
 import hashlib
 from pathlib import Path
 import plistlib
 import sys
+import uuid
 import release
 import sparkle
 
@@ -52,13 +56,24 @@ del release.BUNDLE_MODES["Skymra.app/Contents/CodeResources"]
 release.bundle_contents(app, normalize=True)
 for relative in sparkle.BINARIES:
     release.require(release.output("lipo", "-archs", app / relative) == "arm64", "Expected arm64")
+
+# Give the switches their own preference domain and a distinct version to render.
+fixture = dict(CFBundleIdentifier="test.skymra.popover." + uuid.uuid4().hex,
+               CFBundleName="PopoverTests", CFBundleExecutable="PopoverTests", CFBundlePackageType="APPL",
+               CFBundleShortVersionString="1.2.3", CFBundleVersion="1234", LSUIElement=True, SUEnableAutomaticChecks=True)
+(Path(sys.argv[2]) / "Info.plist").write_bytes(plistlib.dumps(fixture))
 PY
-    cp "$app/Contents/Resources/Scenes.lzma" "$work/"
+    # Compile the controller used by timing fixtures without the popover UI.
+    # Never start Sparkle in the packaging test.
+    xcrun swiftc -swift-version 5 -D SKYMRA_UPDATES -D LIFECYCLE_TEST -F "$sdk" \
+        -typecheck Sources/{UpdatePolicy,UpdateDriver,LocationStatus,MCP,Controller,DisplayEngineClient,ScheduleCoordinator,Popover,Solar}.swift \
+        Tests/Lifecycle/{Doubles,Scenarios}.swift
+    cp "$app/Contents/Resources/Scenes.lzma" "$fixture/Resources/"
     xcrun swiftc -swift-version 5 -D SKYMRA_UPDATES -F "$sdk" -Xlinker -rpath -Xlinker "$sdk" \
         -Osize -whole-module-optimization -parse-as-library \
         Sources/{UpdatePolicy,UpdateDriver,Solar,ArchipelagoScene,Popover,StatusIcon,MCP,ClientIdentity,MCPAccess,MCPConsent}.swift \
-        Tests/PopoverTests.swift -o "$work/popover"
-    "$work/popover"
+        Tests/PopoverTests.swift -o "$fixture/MacOS/PopoverTests"
+    HOME="$work" CFFIXED_USER_HOME="$work" "$fixture/MacOS/PopoverTests"
 fi
 
 # Reproduce the broken permission request from 0.4.1 on a disposable copy.

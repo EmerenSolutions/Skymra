@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
 #if SKYMRA_UPDATES
+    import ApplicationServices
     import Sparkle
 #endif
 
-// Render offscreen without the app delegate, user defaults, location or display helper.
+// Render offscreen without the app delegate, live preferences, location or display helper.
 @main
 struct PopoverTests {
     // Draw through SwiftUI to cover color conversion and downsampling.
@@ -99,9 +100,76 @@ struct PopoverTests {
         precondition(weight > 0 && abs(Double(moment) / Double(weight) / 2 - sky.x) < 4, "Misaligned reflection")
     }
 
+    /// AppKit only delivers label clicks to an ordered window. Keep the panel
+    /// invisible and send events directly to it, without a login service.
+    @MainActor static func checkSwitches(_ settings: NSHostingView<SkymraPopover>, model: PanelModel) {
+        let panel = NSPanel(
+            contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: settings.fittingSize),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.alphaValue = 0
+        panel.contentView = settings
+        panel.orderBack(nil)
+        defer { panel.orderOut(nil) }
+        settings.layoutSubtreeIfNeeded()
+        func switches(in view: NSView) -> [NSSwitch] {
+            if let control = view as? NSSwitch { return [control] }
+            return view.subviews.flatMap { switches(in: $0) }
+        }
+        func frame(_ control: NSSwitch) -> NSRect { control.convert(control.bounds, to: settings) }
+        let controls = switches(in: settings).sorted { frame($0).minY < frame($1).minY }
+        let frames = controls.map(frame)
+        #if SKYMRA_UPDATES
+            precondition(frames.count == 3, "Login and both update preferences must use switches")
+        #else
+            precondition(frames.count == 1, "Only login is available without updates")
+        #endif
+        precondition(frames.allSatisfy { $0.maxX == settings.bounds.maxX - 16 && $0.size == frames[0].size })
+        precondition(controls.allSatisfy(\.acceptsFirstResponder))
+
+        func clickLabel(_ row: Int) {
+            let label = settings.convert(NSPoint(x: 32, y: frames[row].midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(
+                    with: type, location: label, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: panel.windowNumber, context: nil, eventNumber: row + 1, clickCount: 1, pressure: 1)!
+                panel.sendEvent(event)
+            }
+            settings.layoutSubtreeIfNeeded()
+        }
+        let login = model.login
+        clickLabel(0)
+        precondition(model.login != login, "Clicking the switch label must toggle its preference")
+
+        #if SKYMRA_UPDATES
+            // Request only this process's tree so SwiftUI exposes the offscreen controls.
+            var windows: CFTypeRef?
+            let app = AXUIElementCreateApplication(getpid())
+            precondition(AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows) == .success)
+            let nodes = (settings.accessibilityChildrenInNavigationOrder() ?? []).map { $0 as AnyObject }
+            let toggles = nodes.filter { $0.accessibilityRole?() == .checkBox }
+            let titles = ["Open at login", "Check for updates automatically", "Install updates automatically"]
+            precondition(toggles.compactMap { $0.accessibilityLabel?() } == titles)
+            precondition(nodes.compactMap { $0.accessibilityLabel?() }.filter(titles.contains) == titles)
+            let text = nodes.filter { $0.accessibilityRole?() == .staticText }
+            precondition(text.compactMap { $0.accessibilityValue?() as String? } == ["Version 1.2.3"])
+            precondition(toggles[0].accessibilityPerformPress?() == true && model.login == login)
+            clickLabel(2)
+            precondition(model.updates.automatic)
+            clickLabel(1)
+            precondition(!model.updates.checks && model.updates.automatic)
+            precondition(!controls[2].acceptsFirstResponder && toggles[2].isAccessibilityEnabled?() == false)
+            clickLabel(2)
+            precondition(model.updates.automatic, "The disabled install label must ignore clicks")
+            _ = toggles[2].accessibilityPerformPress?()
+            precondition(model.updates.automatic, "The disabled install switch must ignore accessibility actions")
+        #endif
+    }
+
     @MainActor static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         #if SKYMRA_UPDATES
+            precondition(Bundle.main.bundleIdentifier?.hasPrefix("test.skymra.popover.") == true)
+            NSApp.finishLaunching()
             precondition(UpdateHandoff.refusal(for: .installing) == .skip)
             precondition(UpdateHandoff.refusal(for: .downloaded) == .skip)
             precondition(UpdateHandoff.refusal(for: .notDownloaded) == .dismiss)
@@ -265,6 +333,14 @@ struct PopoverTests {
         let settings = NSHostingView(rootView: SkymraPopover(model: model))
         let emptySize = settings.fittingSize
         precondition(emptySize.width == 336 && emptySize.height >= 200)
+        checkSwitches(settings, model: model)
+        #if SKYMRA_UPDATES
+            let info = ["CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "1234"]
+            precondition(UpdateSettings.versionLabel(info) == "Version 1.2.3")
+            precondition(UpdateSettings.versionLabel(["CFBundleShortVersionString": "1.2.0"]) == "Version 1.2.0")
+            precondition(UpdateSettings.versionLabel([:]) == "Development build")
+            precondition(model.updates.status == nil)
+        #endif
         let identity = ClientIdentity(team: "DEMO", identifier: "org.example.Client", name: "Example client")
         for verified in [true, false] {
             let peer = MenuPeer(pid: getpid(), token: Data([verified ? 1 : 2]))
