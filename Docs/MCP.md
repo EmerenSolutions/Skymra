@@ -17,8 +17,8 @@ The client starts a child process on demand. It speaks newline-delimited JSON-RP
 
 ## Tools
 
-- `skymra_status` takes `{}`. Returns automatic warmth, configured temperatures, requested kelvin, phase, local ISO 8601 sunrise and sunset, location availability and display state. Brightness is a read-only percentage when macOS supplies a normalized reading. Unavailable readings and missing solar events are null. Target kelvin describes a request. It cannot measure the physical color of the screen.
-- `skymra_diagnostics` takes `{}`. Reports controller warnings, restoration, recovery file presence, conflicts, the macOS display check and login approval state.
+- `skymra_status` takes `{}`. Returns automatic warmth, configured temperatures, confirmed menu target in kelvin, phase, local ISO 8601 sunrise and sunset, location availability and display state. Brightness is a read-only percentage when macOS supplies a normalized reading. Unavailable readings and missing solar events are null. Solar events and phase are null while disabled or awaiting permission. The target matches the last confirmed menu reading, rounded to 10 K and adjusted for fallback limits. It cannot measure the physical color of the screen.
+- `skymra_diagnostics` takes `{}`. Reports controller errors and warnings as flags, restoration, recovery file presence, conflicts, the macOS display check and login approval state.
 - `skymra_settings` takes one or more of `enabled` and `login` (booleans), `evening` (3000-5000 K) and `night` (1900-3000 K). Temperatures use 100 K steps. Unknown fields or invalid values reject the whole request before application.
 
 For example, call `skymra_settings` with `{"evening":4100,"night":2200}` to adjust the schedule or `{"enabled":false}` to switch off and request restoration. These use the menu controller and its existing display safeguards. Responses contain the requested changes. Recheck status and diagnostics after a change or timeout. Restoration can take time and macOS can require approval for login or location.

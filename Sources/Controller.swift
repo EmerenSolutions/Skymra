@@ -290,7 +290,10 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
         if name == MCP.settings {
             if let n = args["evening"] as? Int, model.evening != n { model.evening = n }
             if let n = args["night"] as? Int, model.night != n { model.night = n }
-            if let login = args["login"] as? Bool, model.login != login { model.login = login }
+            if let login = args["login"] as? Bool {
+                refreshLoginStatus()
+                if model.login != login { model.login = login }
+            }
             if let enabled = args["enabled"] as? Bool, model.enabled != enabled { model.enabled = enabled }
             return ["requested": args]
         }
@@ -300,8 +303,9 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             "evening": model.evening, "night": model.night, "display": String(describing: display.restoration),
         ]
         if name == MCP.diagnostics {
-            result["controllerError"] = display.issue
-            result["warning"] = display.warning
+            // File errors can include personal paths. Keep details in the local UI.
+            result["controllerError"] = !display.issue.isEmpty
+            result["warning"] = !display.warning.isEmpty
             result["loginNeedsApproval"] = loginNeedsApproval
             result["loginRequestFailed"] = failedLoginRequest != nil
             #if !LIFECYCLE_TEST
@@ -319,10 +323,15 @@ final class SkymraController: NSObject, NSApplicationDelegate, NSPopoverDelegate
             : travel.needsPermission
                 ? "permissionRequired"
                 : travel.latitude == nil ? "unavailable" : travel.message.isEmpty ? "available" : "cached"
-        result["phase"] = travel.latitude == nil ? NSNull() as Any : model.phase.rawValue
-        result["sunrise"] = model.sunrise.map(clock.string) as Any? ?? NSNull()
-        result["sunset"] = model.sunset.map(clock.string) as Any? ?? NSNull()
-        result["targetKelvin"] = model.kelvin as Any? ?? NSNull()
+        let current =
+            model.enabled && !travel.needsPermission
+            ? schedule.current(
+                latitude: travel.latitude, longitude: travel.longitude, evening: model.evening, night: model.night)
+            : nil
+        result["phase"] = current?.phase.rawValue as Any? ?? NSNull()
+        result["sunrise"] = (current?.sunrise).map(clock.string) as Any? ?? NSNull()
+        result["sunset"] = (current?.sunset).map(clock.string) as Any? ?? NSNull()
+        result["targetKelvin"] = model.enabled ? (model.kelvin as Any? ?? NSNull()) : NSNull()
         result["brightnessPercent"] = NSNull()
         #if !LIFECYCLE_TEST
             if let cb = try? Brightness() {

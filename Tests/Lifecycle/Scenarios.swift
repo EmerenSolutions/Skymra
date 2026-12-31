@@ -289,6 +289,11 @@ struct Scenarios {
             !model.login && login.writes == 4 && login.status == .notFound,
             "reading external Login Items changes never triggers unregister")
 
+        login.status = .enabled
+        _ = app.menuTool(MCP.settings, ["login": false])
+        wait()
+        expect(login.status == .notRegistered && login.writes == 5 && !model.login, "MCP checks external login changes")
+
         let firstSky = model.sky
         travel.fix(0)
         until { Fixture.commands.last == "1900.000" && model.kelvin == 1900 }
@@ -615,6 +620,10 @@ struct Scenarios {
         expect(
             !travel.running && !prefs.bool(forKey: "enabled") && Fixture.commands.last == "off",
             "off persists and restores")
+        let offStatus = app.menuTool(MCP.status, [:])!
+        expect(
+            ["phase", "sunrise", "sunset", "targetKelvin"].allSatisfy { offStatus[$0] is NSNull },
+            "no stale solar status when off")
         let savedNight = model.night
         let offCount = Fixture.commands.count
         _ = app.menuTool(MCP.settings, ["night": savedNight == 2500 ? 2600 : 2500])
@@ -700,13 +709,24 @@ struct Scenarios {
         system(NSApplication.didChangeScreenParametersNotification)
         until { model.message == "Test limit" }
         expect(model.message == "Test limit" && model.kelvin == 2700, "fallback warning")
+        expect(
+            app.menuTool(MCP.status, [:])?["targetKelvin"] as? Int == 2700
+                && app.menuTool(MCP.diagnostics, [:])?["warning"] as? Bool == true, "MCP reflects fallback limit")
         system(NSApplication.didChangeScreenParametersNotification)
         until { model.message.isEmpty }
         expect(model.message.isEmpty && model.kelvin == 2000, "confirmation clears the warning and fallback reading")
-        Fixture.reply("ERROR Test error\nWARN Delayed warning\nOK")
+        expect(app.menuTool(MCP.status, [:])?["targetKelvin"] as? Int == 2000, "confirmed reading")
+        Fixture.reply("ERROR /Users/Fixture/Private\nWARN Delayed warning\nOK")
         system(NSApplication.didChangeScreenParametersNotification)
         until { Fixture.commands.last == "off" }
-        expect(model.message == "Test error" && model.kelvin == nil && model.actionTitle == "Retry", "display failure")
+        let diagnostics = app.menuTool(MCP.diagnostics, [:])!
+        expect(
+            diagnostics["controllerError"] as? Bool == true
+                && !String(decoding: MCP.encode(diagnostics)!, as: UTF8.self).contains("Fixture"),
+            "diagnostics omit file paths")
+        expect(
+            model.message == "/Users/Fixture/Private" && model.kelvin == nil && model.actionTitle == "Retry",
+            "display failure")
         expect(Fixture.commands.last == "off", "failure orders a restore despite stale outputs")
         let stoppedCount = Fixture.commands.count
         travel.onChange()

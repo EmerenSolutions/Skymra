@@ -46,7 +46,7 @@ enum MCP {
         return zip(
             names,
             [
-                "Read automatic warmth, requested kelvin, brightness percent, solar times and location availability.",
+                "Read automatic warmth, confirmed menu target in kelvin, brightness percent, solar times and location availability.",
                 "Read display health, recovery and login status. No display changes.",
                 "Request changes to automatic warmth, open at login, evening or night kelvin. Check status for confirmation.",
             ]
