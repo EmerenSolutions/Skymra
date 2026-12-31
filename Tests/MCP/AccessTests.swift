@@ -25,6 +25,7 @@ func checkAccessPolicy() {
     var prompts = 0
     access.present = { if $0 != nil { prompts += 1 } }
     precondition(access.refusal(for: peer(1), identity: nil) == .pending)
+    precondition(access.clients.isEmpty)
     let first = access.pending!
     precondition(access.refusal(for: peer(1), identity: nil) == .pending && prompts == 1)
     precondition(access.refusal(for: peer(2), identity: app) == .busy)
@@ -36,7 +37,9 @@ func checkAccessPolicy() {
     precondition(access.refusal(for: peer(3), identity: nil) == .pending)
     access.decide(.once, request: access.pending!)
     precondition(access.refusal(for: peer(3), identity: nil) == nil && access.clients.count == 1)
+    precondition(access.clients[0].connected)
     access.revoke(access.clients[0].id)
+    precondition(access.clients.isEmpty)
     precondition(access.refusal(for: peer(3), identity: nil) == .denied && archive.isEmpty)
     precondition(access.refusal(for: peer(4), identity: app) == .pending)
     let stale = access.pending!
@@ -59,7 +62,15 @@ func checkAccessPolicy() {
     let saved = try! PropertyListDecoder().decode([ClientIdentity].self, from: archive)
     var persisted = saved
     restarted.configure(saved: saved) { persisted = $0 }
+    precondition(restarted.clients.map(\.connected) == [false])
     precondition(restarted.refusal(for: peer(7), identity: update) == nil && restarted.pending == nil)
+    precondition(restarted.clients.map(\.connected) == [true])
+    precondition(restarted.refusal(for: peer(11), identity: app) == nil)
+    restarted.disconnect(peer(7).token)
+    precondition(restarted.clients.map(\.connected) == [true])
+    restarted.disconnect(peer(11).token)
+    precondition(restarted.clients.map(\.connected) == [false] && persisted == saved)
+    precondition(restarted.refusal(for: peer(7), identity: update) == nil)
     precondition(restarted.refusal(for: peer(7), identity: nil) == .denied)
     precondition(restarted.refusal(for: peer(8), identity: other) == .pending)
     restarted.decide(.deny, request: restarted.pending!)

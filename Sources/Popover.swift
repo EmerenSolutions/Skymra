@@ -250,6 +250,7 @@ final class PanelModel: ObservableObject {
                     .accessibilityLabel("Back to Skymra")
                     .keyboardShortcut(.cancelAction)
                     Spacer()
+                    MCPSavedAccessMenu(access: model.access)
                     Text("Settings")
                         .font(.system(size: 14, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
@@ -271,7 +272,6 @@ final class PanelModel: ObservableObject {
                 feedback
                 Divider()
                 MCPAccessList(access: model.access)
-                Divider()
                 Button {
                     NSApp.terminate(nil)
                 } label: {

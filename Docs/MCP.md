@@ -23,7 +23,7 @@ After initialization, the menu asks whether to allow the connection. If the menu
 - **Allow Once** grants access for this stdio connection until it closes, Skymra quits or you revoke access.
 - **Always Allow** remembers a verified, directly launching app by its signing team and signing identifier. A normal update retaining that identity keeps access. A different team or identifier needs a fresh decision.
 
-In Skymra, open **Settings > MCP Access** to review and revoke individual grants. Revocation applies to new requests from connected clients immediately. Previously committed settings stay in effect. MCP cannot grant or revoke permission.
+In Skymra, **Settings > MCP Access** appears only while an approved client is connected. Choose **Revoke** beside a connected client to remove its access. For remembered clients that are disconnected, use the key icon beside **Settings** to revoke saved access. Revocation applies to new requests from connected clients immediately. Previously committed settings stay in effect. MCP cannot grant or revoke permission.
 
 Skymra verifies the direct launcher using macOS code signing, independently of the name a client sends over MCP. Persistent approval requires a top-level Mac App Store or Developer ID app with a verifiable main executable, or the signed OpenAI Codex CLI (signing identifier `codex`, team `2DC432GLL2`). Skymra checks the direct launcher's running signature. Other command-line helpers, shells, scripts and unverifiable launchers get temporary access only.
 

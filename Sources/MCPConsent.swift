@@ -71,17 +71,41 @@ struct AccessQuestion: View {
     }
 }
 
+struct MCPSavedAccessMenu: View {
+    @ObservedObject var access: MCPAccess
+
+    var body: some View {
+        let offline = access.clients.filter { !$0.connected }
+        if !offline.isEmpty {
+            Menu {
+                Section("Saved MCP Access") {
+                    ForEach(offline) { client in
+                        Button("Revoke \(client.title) (\(client.detail))") { access.revoke(client.id) }
+                    }
+                }
+            } label: {
+                Label("Saved MCP access", systemImage: "key")
+            }
+            .labelStyle(.iconOnly)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Manage saved MCP access")
+        }
+    }
+}
+
 struct MCPAccessList: View {
     @ObservedObject var access: MCPAccess
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("MCP Access").fontWeight(.medium).accessibilityAddTraits(.isHeader)
-            if access.clients.isEmpty {
-                Text("New clients must ask for permission.").foregroundStyle(.secondary).font(.callout)
-            } else {
+        let connected = access.clients.filter(\.connected)
+        if !connected.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("MCP Access").fontWeight(.medium).accessibilityAddTraits(.isHeader)
                 ScrollView {
                     VStack(spacing: 8) {
-                        ForEach(access.clients) { client in
+                        ForEach(connected) { client in
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(client.title).lineLimit(1).help(client.title)
@@ -94,8 +118,9 @@ struct MCPAccessList: View {
                             }.frame(height: 38)
                         }
                     }.padding(.horizontal, 2)
-                }.frame(height: CGFloat(min(3, access.clients.count) * 46))
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+                }.frame(height: CGFloat(min(3, connected.count) * 46))
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+            Divider()
+        }
     }
 }

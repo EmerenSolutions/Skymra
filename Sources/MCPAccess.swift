@@ -9,6 +9,7 @@ final class MCPAccess: ObservableObject {
         let id: String
         let title: String
         let detail: String
+        let connected: Bool
     }
 
     struct Request: Identifiable {
@@ -70,7 +71,10 @@ final class MCPAccess: ObservableObject {
         exit.setEventHandler { [weak self] in self?.disconnect(peer.token) }
         sessions[peer.token] = Session(request: request, exit: exit, state: known ? .remembered : .waiting)
         exit.activate()
-        if known { return nil }
+        if known {
+            publish()
+            return nil
+        }
         pending = request
         present(request)
         return .pending
@@ -116,16 +120,24 @@ final class MCPAccess: ObservableObject {
         publish()
     }
 
+    /// A saved grant can outlive several simultaneous connections.
+    /// Keep it available for revocation after the last helper exits.
     private func publish() {
+        let active = Set(
+            sessions.values.compactMap {
+                $0.state == .remembered ? $0.request.identity?.key : nil
+            })
         clients =
             saved.map {
-                Client(id: $0.key, title: $0.name, detail: $0.identifier + " · " + $0.team)
+                Client(
+                    id: $0.key, title: $0.name, detail: $0.identifier + " · " + $0.team,
+                    connected: active.contains($0.key))
             }
             + sessions.values.compactMap {
                 guard $0.state == .temporary else { return nil }
                 return Client(
                     id: $0.request.id.uuidString, title: $0.request.identity?.name ?? "Unverified launcher",
-                    detail: "This connection · PID " + String($0.request.peer.pid))
+                    detail: "This connection · PID " + String($0.request.peer.pid), connected: true)
             }
     }
 }

@@ -225,11 +225,29 @@ struct PopoverTests {
                 isARepeat: false, keyCode: 53)!
             precondition(question.performKeyEquivalent(with: escape) && denied, "Escape denies access")
         }
+        // Keep one settings view open throughout. Changes in the nested
+        // access model must resize it without closing and reopening the menu.
+        func settingsSize() -> NSSize {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            return settings.fittingSize
+        }
+        let peer = MenuPeer(pid: getpid(), token: Data([3]))
         model.access.configure(saved: [identity]) { _ in }
-        let connected = NSHostingView(rootView: SkymraPopover(model: model))
-        precondition(connected.fittingSize.width == 336 && connected.fittingSize.height > emptySize.height)
+        precondition(settingsSize() == emptySize)
+        precondition(model.access.refusal(for: peer, identity: identity) == nil)
+        let connected = settingsSize()
+        precondition(connected.width == 336 && connected.height > emptySize.height)
+        model.access.disconnect(peer.token)
+        precondition(settingsSize() == emptySize)
         model.access.revoke(identity.key)
-        precondition(model.access.clients.isEmpty)
+        precondition(model.access.clients.isEmpty && settingsSize() == emptySize)
+        precondition(model.access.refusal(for: peer, identity: nil) == .pending)
+        precondition(settingsSize() == emptySize)
+        model.access.decide(.once, request: model.access.pending!)
+        precondition(settingsSize() == connected)
+        model.access.revoke(model.access.clients[0].id)
+        precondition(settingsSize() == emptySize)
+        model.access.disconnect(peer.token)
         print("PASS  Archipelago scenes, muted states, settings layout and menu bar icons.")
     }
 }
