@@ -10,6 +10,9 @@ enum RestorationState { case idle, active, restoring, confirmed, failed }
 
 @MainActor
 final class PanelModel: ObservableObject {
+    #if SKYMRA_UPDATES
+        let updates = UpdateDriver(hostBundle: .main, delegate: nil)
+    #endif
     /// @Published emits before assignment. Deliver each switch change after
     /// assignment so even consecutive Off and On requests observe both states.
     @Published var enabled = true {
@@ -292,6 +295,9 @@ final class PanelModel: ObservableObject {
                         .toggleStyle(.switch)
                 }
                 .frame(minHeight: 46)
+                #if SKYMRA_UPDATES
+                    UpdateSettings(driver: model.updates)
+                #endif
                 feedback
                 Divider()
                 MCPAccessList(access: model.access)

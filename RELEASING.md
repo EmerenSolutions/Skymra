@@ -11,6 +11,15 @@ Use a clean checkout of the reviewed commit on an Apple silicon Mac with full Xc
 
 ## 2. Prepare locally
 
+For 1.2.0 and later, obtain [Sparkle 2.11.2](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.2) separately. Keep the tar.xz outside the checkout. `Tools/sparkle.py` checks its pinned SHA-256 before extraction. Use the approved EdDSA key for Keychain account `io.emeren.skymra`. Provision and back up that key separately under release authorization. Losing it blocks in-app updates. Never commit private material.
+
+```sh
+export SKYMRA_SPARKLE_ARCHIVE="/absolute/path/Sparkle-2.11.2.tar.xz"
+export SKYMRA_PUBLIC_KEY="APPROVED_BASE64_PUBLIC_KEY"
+```
+
+Keep both variables set for all release steps. The updater build uses arm64 Sparkle without sandbox services and signs the two helpers and framework before the host. Only use disposable ad hoc builds for packaging tests. Library validation requires real same-team signatures for runtime testing.
+
 Run from the repository root. Replace the three placeholders with local values. Both `prepare` and `submit` require a clean checkout and check for the release tag locally and on `origin`. If Git cannot confirm that the remote tag is unused, the command stops.
 
 ```sh
@@ -60,3 +69,13 @@ cmp "$work/assets/$zip" "$download/$zip" &&
 cmp "$work/assets/$zip.sha256" "$download/$zip.sha256" &&
 python3 Tools/release.py verify "$download/$zip" "$team" "$build"
 ```
+
+## 6. Announce a verified stable release
+
+Only after approval and byte-for-byte verification, sign the downloaded ZIP and a one-item appcast with short plain-text notes. The command checks the Keychain public key against the app, verifies both signatures and writes `appcast.xml` next to the ZIP. It never publishes.
+
+```sh
+python3 Tools/appcast.py "$download/$zip" "$team" "$build" "$work/notes.txt"
+```
+
+Test with two separately signed and notarized versions in both Applications folders. Verify signature rejection, cancellation, failure during replacement, competing quit, active warmth, Off, recovery, wake, login, MCP grants, relaunch, keyboard navigation and VoiceOver. Confirm the previous build remains usable on failure. Publish only the unchanged XML to the protected `updates` branch at `/appcast.xml` after approval. Disable line-ending conversion, verify the raw HTTPS response against the signed file and retain the previous feed for rollback. Never advertise a draft or prerelease.
