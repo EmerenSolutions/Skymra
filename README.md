@@ -10,6 +10,8 @@ Skymra gradually warms your Mac’s display around sunset. The amber deepens thr
 
 Requires Apple silicon and macOS 27.x. Signed with Developer ID and notarized by Apple.
 
+**Using an external monitor?** Skymra needs an active built-in display with mirroring off. Its [display adjustments](Docs/Display.md#display-and-recovery) can also affect connected screens.
+
 <img src="Docs/Preview.png" width="740" alt="Skymra showing an evening target of 3400 K and a night target of 1900 K in Stockholm">
 
 <details>
@@ -44,6 +46,8 @@ Switch Skymra off to restore your display settings at any time. Wait for **Resto
 Skymra calculates sunrise and sunset on your Mac and saves one approximate location for offline use. Apple Maps may receive rounded coordinates to look up the city name. No account or analytics.
 
 ## Updates
+
+Using 1.1.0 or earlier? [Upgrade manually once](Docs/Support.md#manual-upgrade) to enable update checks.
 
 Skymra checks GitHub daily and asks before installing unless you opt in to automatic installation. For manual checks only, turn off **Check for updates automatically** in Settings and use **Check for Updates…**.
 
